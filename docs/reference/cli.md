@@ -148,7 +148,7 @@ List comments (comments.list), open ones unless --state says otherwise, each wit
 | Option | Description |
 |---|---|
 | `--site` `<site>` | Only comments on this site's entries, and on shared ones. |
-| `--entry` `<id>` | Only comments on this entry. |
+| `--entry` `<id>` | Only comments on this entry (repeat it for several, at most 200). |
 | `--state` `<state>` | open (the default), resolved or all. |
 | `--fixed-in` `<id>` | Only comments marked as fixed in this changeset. |
 | `--changeset`, `-c` `<id>` | Compare the text with this changeset's drafts, and take in the entries that exist only in it. |

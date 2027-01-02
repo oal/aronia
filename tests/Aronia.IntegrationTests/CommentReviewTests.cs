@@ -254,7 +254,7 @@ public sealed class CommentReviewTests
             await Database.ExecuteAsync(host, "INSERT INTO aronia.comment_replies (id, comment_id, body, author, agent, created_at) SELECT $1, id, $3, author, agent, created_at FROM aronia.comments WHERE id = $2",
                 Guid.CreateVersion7(), Guid.Parse(comment), new string('x', 800_000));
         }
-        var replies = await PagesAsync(host, "?entry=" + author);
+        var replies = await PagesAsync(host, "?entries=" + author);
         Assert.Equal(3, replies.Count);
         Assert.Equal(12, replies.SelectMany(Comments.Ids).Distinct().Count());
     }
@@ -381,5 +381,116 @@ public sealed class CommentReviewTests
             Assert.DoesNotContain('\ufffd', System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(Operations.Comments.CommentText.Last("a" + flowers[..(n / 2 * 2)]))));
             Assert.DoesNotContain('\ufffd', System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(Operations.Comments.CommentText.First(new string('a', n % 2) + flowers))));
         });
+    }
+
+    [Fact]
+    public async Task A_list_takes_two_hundred_entries_in_one_call_and_names_what_it_refuses()
+    {
+        await using var host = await StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "p0", "p1", "p2");
+        var mine = new List<string>();
+        var entries = new List<string>();
+        for (var i = 0; i < 3; i++)
+        {
+            var page = pages[i];
+            var comment = (string)(await Comments.CreateAsync(host, page))["id"]!;
+            if (i > 0)
+            {
+                entries.Add(page);
+                mine.Add(comment);
+            }
+        }
+        entries.InsertRange(1, Enumerable.Range(0, 198).Select(_ => Guid.CreateVersion7().ToString()));
+        Assert.Equal(mine.Order(), Comments.Ids(await AskAsync(host, entries)).Order());
+        // A published page's path is a way to name it, as it is everywhere.
+        Assert.Single(Comments.Ids(await AskAsync(host, ["/p1"])));
+
+        foreach (var wrong in new[] { [], entries.Append(entries[0]).ToList(), [entries[0] + ":en"] })
+        {
+            (await host.Authoring.PostJson("comments/list", new JsonObject { ["entries"] = new JsonArray([.. wrong.Select(e => (JsonNode)e)]) })).Expect(HttpStatusCode.BadRequest);
+        }
+
+        static async Task<JsonObject> AskAsync(AroniaTestHost host, IEnumerable<string> entries) =>
+            (await host.Authoring.PostJson("comments/list", new JsonObject { ["entries"] = new JsonArray([.. entries.Select(e => (JsonNode)e)]) })).Expect(HttpStatusCode.OK).Json;
+    }
+
+    [Fact]
+    public async Task Two_hundred_entries_comments_are_found_by_index()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plan (SQLite's: CommentListTests).");
+        await using var host = await Hosts.StartAsync();
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
+        await Comments.CreateAsync(host, page);
+        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using (var seed = new Npgsql.NpgsqlCommand("""
+            SET search_path = aronia;
+            INSERT INTO entries SELECT (jsonb_populate_record(e, jsonb_build_object('id', gen_random_uuid()))).* FROM entries e, generate_series(1, 5000);
+            INSERT INTO comments SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(), 'entry_id', e.id))).* FROM comments c, entries e, generate_series(1, 4);
+            ANALYZE entries; ANALYZE comments;
+            """, connection))
+        {
+            await seed.ExecuteNonQueryAsync(Ct);
+        }
+        var some = new List<Guid>();
+        await using (var ids = new Npgsql.NpgsqlCommand("SELECT id FROM entries LIMIT 200", connection))
+        await using (var reader = await ids.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                some.Add(reader.GetGuid(0));
+            }
+        }
+        foreach (var site in new[] { null, "main" })
+        {
+            var (sql, parameters) = Aronia.Postgres.PostgresContentStore.ListSql(new Aronia.Storage.CommentFilter(null, null) { Entries = some, Resolved = false, Site = site }, null, 101);
+            await using var explain = new Npgsql.NpgsqlCommand("EXPLAIN " + sql, connection);
+            explain.Parameters.AddRange(parameters.ToArray());
+            var plan = new List<string>();
+            await using var reader = await explain.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                plan.Add(reader.GetString(0));
+            }
+            var text = string.Join('\n', plan);
+            Assert.Contains("comments_open_entry", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Seq Scan on comments", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Deleting_a_user_locks_their_comments_in_the_order_a_publish_does()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite has one writer at a time.");
+        await using var host = await StartAsync();
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
+        const string leaving = "leaving@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = leaving, ["name"] = "Leaving", ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        var ids = new List<Guid>();
+        for (var i = 0; i < 2; i++)
+        {
+            ids.Add(Guid.Parse((string)(await Comments.CreateAsync(host, page))["id"]!));
+        }
+        ids.Sort((a, b) => string.CompareOrdinal(a.ToString(), b.ToString()));
+        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        async Task RunAsync(string sql)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+        // They wrote the one a publish locks last, and resolved the one it locks first.
+        var actor = $$"""{"kind":"user","id":"{{leaving}}","client":null}""";
+        await RunAsync($"SET search_path = aronia; UPDATE comments SET author = '{actor}' WHERE id = '{ids[1]}'; UPDATE comments SET resolved_by = '{actor}' WHERE id = '{ids[0]}'");
+        await RunAsync($"BEGIN; SELECT id FROM comments WHERE id = '{ids[0]}' FOR UPDATE");
+        var deleting = host.Authoring.PostConfirmed($"users/{leaving}/delete");
+        for (var i = 0; await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0; i++)
+        {
+            Assert.True(i < 400 && !deleting.IsCompleted, "deleting the user never waited for the comment");
+            await Task.Delay(25, Ct);
+        }
+        await RunAsync($"SELECT id FROM comments WHERE id = '{ids[1]}' FOR UPDATE NOWAIT");
+        await RunAsync("COMMIT");
+        (await deleting).Expect(HttpStatusCode.OK);
     }
 }

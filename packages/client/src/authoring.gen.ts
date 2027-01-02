@@ -2409,8 +2409,7 @@ export interface CommentsDeleteResult {
 
 export interface CommentsListInput {
   site?: string | null;
-  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
-  entry?: string | null;
+  entries?: string[] | null;
   ids?: string[] | null;
   state?: "open" | "resolved" | "all" | null;
   fixedIn?: string | null;
@@ -10499,7 +10498,7 @@ export const AUTHORING_ROUTES = {
   "clients.rotateSecret": { method: "POST", path: "clients/{client}/rotate-secret", params: ["client"], status: 200, dryRun: true, file: false, stream: false },
   "comments.create": { method: "POST", path: "comments", params: [], status: 201, dryRun: true, file: false, stream: false },
   "comments.delete": { method: "POST", path: "comments/{comment}/delete", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
-  "comments.list": { method: "GET", path: "comments", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "comments.list": { method: "POST", path: "comments/list", params: [], status: 200, dryRun: false, file: false, stream: false },
   "comments.markFixed": { method: "POST", path: "comments/{comment}/fixed", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
   "comments.reopen": { method: "POST", path: "comments/{comment}/reopen", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
   "comments.reply": { method: "POST", path: "comments/{comment}/replies", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },

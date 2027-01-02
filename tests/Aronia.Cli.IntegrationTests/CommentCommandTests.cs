@@ -26,6 +26,7 @@ public sealed class CommentCommandTests
 
         Assert.Equal("resolved", (string?)(await cli.RunAsync("comments", "resolve", id)).Ok().Data!["state"]);
         Assert.Equal(0, (int)(await cli.RunAsync("comments", "ls", "--entry", author)).Ok().Data!["total"]!);
+        Assert.Equal(1, (int)(await cli.RunAsync("comments", "ls", "--entry", Guid.CreateVersion7().ToString(), "--entry", author, "--state", "all")).Ok().Data!["total"]!);
         Assert.Equal("open", (string?)(await cli.RunAsync("comments", "reopen", id)).Ok().Data!["state"]);
 
         (await cli.RunAsync("comments", "delete", id, "--reply", reply)).Ok();

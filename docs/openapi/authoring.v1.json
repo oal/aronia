@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:6d71841b8bba7bc5da8f97a097eee2c761473c16c46e36df58ae08198eb8141d"
+    "x-aronia-catalog-hash": "sha256:40715c0966a88cdeb2e74b339f212965d9f4f5a90ffb46be542d1c8dcbcd0241"
   },
   "servers": [
     {
@@ -2617,134 +2617,50 @@
           "conflict/tooManyComments",
           "refused/missingPermission"
         ]
-      },
-      "get": {
+      }
+    },
+    "/comments/list": {
+      "post": {
         "operationId": "comments.list",
         "summary": "Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A page ends early, with next, once it has read or answers with 4,000,000 characters. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named.",
         "tags": [
           "comments"
         ],
-        "parameters": [
-          {
-            "name": "site",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "explode": false
-          },
-          {
-            "name": "entry",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
-              "examples": [
-                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
-                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
-                "/docs/routes"
-              ],
-              "x-aronia-reason": "badRef"
-            },
-            "explode": false
-          },
-          {
-            "name": "ids",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "array",
-                "null"
-              ],
-              "items": {
-                "type": "string",
-                "format": "uuid"
+        "parameters": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsListInput"
               },
-              "maxItems": 100
-            },
-            "explode": false
-          },
-          {
-            "name": "state",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "enum": [
-                "open",
-                "resolved",
-                "all",
-                null
-              ]
-            },
-            "explode": false
-          },
-          {
-            "name": "fixedIn",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "uuid"
-            },
-            "explode": false
-          },
-          {
-            "name": "changeset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "uuid"
-            },
-            "explode": false
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1,
-              "maximum": 100
-            },
-            "explode": false
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "explode": false
+              "examples": {
+                "example1": {
+                  "summary": "The open comments of a site",
+                  "value": {
+                    "site": "main"
+                  }
+                },
+                "example2": {
+                  "summary": "Every comment on an entry",
+                  "value": {
+                    "entries": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    ],
+                    "state": "all"
+                  }
+                },
+                "example3": {
+                  "summary": "What a changeset fixes, compared with its drafts",
+                  "value": {
+                    "fixedIn": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                  }
+                }
+              }
+            }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "The result",
@@ -2778,34 +2694,11 @@
         "x-aronia-long-running": false,
         "x-aronia-no-agents": false,
         "x-aronia-reasons": [
-          "not_found/entry",
           "not_found/changeset",
           "not_found/site",
           "usage/badInput",
           "usage/badRef",
           "usage/badCursor"
-        ],
-        "x-aronia-examples": [
-          {
-            "summary": "The open comments of a site",
-            "value": {
-              "site": "main"
-            }
-          },
-          {
-            "summary": "Every comment on an entry",
-            "value": {
-              "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
-              "state": "all"
-            }
-          },
-          {
-            "summary": "What a changeset fixes, compared with its drafts",
-            "value": {
-              "fixedIn": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
-              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
-            }
-          }
         ]
       }
     },
@@ -28803,19 +28696,23 @@
               "null"
             ]
           },
-          "entry": {
+          "entries": {
             "type": [
-              "string",
+              "array",
               "null"
             ],
-            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
-            "examples": [
-              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
-              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
-              "/docs/routes"
-            ],
-            "x-aronia-reason": "badRef"
+            "items": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            },
+            "maxItems": 200
           },
           "ids": {
             "type": [

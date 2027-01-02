@@ -62,13 +62,13 @@ done to a comment that exists already needs only its id: the actor must be able 
 ## Locks
 
 A comment's locks come last ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order)): the changeset's, then the one that counts an entry's
-open comments, then the comment's row. Writing a comment takes no entry lock, so it waits for no one who edits.
+open comments, then the comments' rows, several of them by id. Writing a comment takes no entry lock, so it waits for no one who edits.
 
 ## Operations
 
 | Operation | Does |
 |---|---|
-| `comments.list` | By `site`, `entry`, `ids`, `state` (`open`, `resolved`, `all`; open when left out) or `fixedIn`, a page at a time, an entry's comments together, with the `total`. Each has its entry's title, type, site and page address, its anchor, `textChanged`, replies and `fixedIn`. With `changeset`, the text is compared with that changeset's drafts, else with the shared draft's. A page ends early, with its `next`, when the entries it reads or the comments it holds come to 4,000,000 characters |
+| `comments.list` | By `site`, `entries` (up to 200), `ids`, `state` (`open`, `resolved`, `all`; open when left out) or `fixedIn`, a page at a time, an entry's comments together, with the `total`. An entry or comment the caller can't read is left out. Each has its entry's title, type, site and page address, its anchor, `textChanged`, replies and `fixedIn`. With `changeset`, the text is compared with that changeset's drafts, else with the shared draft's. A page ends early, with its `next`, when the entries it reads or the comments it holds come to 4,000,000 characters |
 | `comments.create` | On `entry`, with `locale`, `path`, `quote`, `before` and `after` as the anchor needs |
 | `comments.reply` | Answers an open or resolved comment |
 | `comments.markFixed` | Marks a comment fixed in a changeset, with an optional reply in the same step |
@@ -96,7 +96,7 @@ somebody who may read them. With a [webhook](10-platform.md#webhooks) on `commen
 - **The Comments tab** in the panel lists the open comments of the chosen site, or of this page, by page. A row opens its page with the thread. Previous and next go
   through the list while it is open, and resolving goes on to the next. **Comment on this page** makes one about the entry.
 - **Ticks choose** what goes to an agent. Every open comment starts ticked, apart from those an agent answered without fixing and those already fixed.
-- The bar's comment button shows how many are open on the page and opens the tab. On a phone the panel's button leads there.
+- The bar's comment button shows how many are open on the page, without those marked as fixed, and opens the tab. On a phone the panel's button leads there.
 - **The marks can be hidden**, which is remembered in the browser.
 - A comment that waits for a changeset says which, with the changeset's teal. One whose text has changed shows the old quote.
 - **The marks never touch the site's page**: its elements stay as they are, so hydration does too. The browser tints the words itself (CSS custom

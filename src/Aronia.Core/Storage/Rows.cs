@@ -1028,7 +1028,7 @@ public sealed record CommentFilter(Guid? Layer, IReadOnlyCollection<string>? Sit
     /// <summary>Of this site's entries and shared ones.</summary>
     public string? Site { get; init; }
 
-    public Guid? EntryId { get; init; }
+    public IReadOnlyCollection<Guid>? Entries { get; init; }
 
     public IReadOnlyCollection<Guid>? Ids { get; init; }
 

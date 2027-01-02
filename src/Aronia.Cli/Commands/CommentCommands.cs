@@ -27,7 +27,7 @@ internal static class CommentCommands
     {
         var ids = new Argument<string[]>("ids") { Description = "Only these comments.", Arity = ArgumentArity.ZeroOrMore };
         var site = new Option<string?>("--site") { Description = "Only comments on this site's entries, and on shared ones.", HelpName = "site" };
-        var entry = new Option<string?>("--entry") { Description = "Only comments on this entry.", HelpName = "id" };
+        var entries = new Option<string[]>("--entry") { Description = "Only comments on this entry (repeat it for several, at most 200).", HelpName = "id" };
         var state = new Option<string?>("--state") { Description = "open (the default), resolved or all.", HelpName = "state" };
         var fixedIn = new Option<string?>("--fixed-in") { Description = "Only comments marked as fixed in this changeset.", HelpName = "id" };
         var changeset = new Option<string?>("--changeset", "-c") { Description = "Compare the text with this changeset's drafts, and take in the entries that exist only in it.", HelpName = "id" };
@@ -35,7 +35,7 @@ internal static class CommentCommands
         var cursor = new Option<string?>("--cursor") { Description = "The next page: next of the previous one.", HelpName = "cursor" };
         var command = new Command("list", "List comments (comments.list), open ones unless --state says otherwise, each with its entry, field, quoted words and replies.")
         {
-            ids, site, entry, state, fixedIn, changeset, limit, cursor,
+            ids, site, entries, state, fixedIn, changeset, limit, cursor,
         };
         command.Aliases.Add("ls");
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
@@ -46,7 +46,10 @@ internal static class CommentCommands
                 input["ids"] = new JsonArray([.. some.Select(id => (JsonNode)id)]);
             }
             ContentCommands.Put(input, "site", parse.GetValue(site));
-            ContentCommands.Put(input, "entry", parse.GetValue(entry));
+            if (parse.GetValue(entries) is { Length: > 0 } on)
+            {
+                input["entries"] = new JsonArray([.. on.Select(id => (JsonNode)id)]);
+            }
             ContentCommands.Put(input, "state", parse.GetValue(state));
             ContentCommands.Put(input, "fixedIn", parse.GetValue(fixedIn));
             ContentCommands.Put(input, "changeset", parse.GetValue(changeset));

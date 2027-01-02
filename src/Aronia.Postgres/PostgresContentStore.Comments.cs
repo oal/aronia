@@ -32,9 +32,9 @@ internal sealed partial class PostgresContentStore
         {
             where += $" AND (c.site_id = {Add(Sql.Text(site))} OR c.site_id IS NULL)";
         }
-        if (filter.EntryId is { } entry)
+        if (filter.Entries is { } entries)
         {
-            where += $" AND c.entry_id = {Add(Sql.Uuid(entry))}";
+            where += $" AND c.entry_id = ANY ({Add(Sql.UuidArray(entries))})";
         }
         if (filter.Ids is { } ids)
         {
@@ -53,6 +53,12 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask<IReadOnlyList<CommentRow>> ListCommentsAsync(CommentFilter filter, CommentPosition? after, int limit, CancellationToken ct)
     {
+        var (sql, parameters) = ListSql(filter, after, limit);
+        return await ListAsync(sql, MapComment, ct, [.. parameters]).ConfigureAwait(false);
+    }
+
+    internal static (string Sql, List<NpgsqlParameter> Parameters) ListSql(CommentFilter filter, CommentPosition? after, int limit)
+    {
         var (where, parameters) = Matching(filter);
         if (after is not null)
         {
@@ -61,8 +67,7 @@ internal sealed partial class PostgresContentStore
             parameters.AddRange([Sql.Uuid(after.EntryId), Sql.Time(after.CreatedAt), Sql.Uuid(after.Id)]);
         }
         parameters.Add(Sql.Int(limit));
-        return await ListAsync($"SELECT {CommentColumns} FROM comments c JOIN entries e ON e.id = c.entry_id WHERE {where} ORDER BY c.entry_id, c.created_at, c.id LIMIT ${parameters.Count}",
-            MapComment, ct, [.. parameters]).ConfigureAwait(false);
+        return ($"SELECT {CommentColumns} FROM comments c JOIN entries e ON e.id = c.entry_id WHERE {where} ORDER BY c.entry_id, c.created_at, c.id LIMIT ${parameters.Count}", parameters);
     }
 
     public async ValueTask<int> CountCommentsAsync(CommentFilter filter, CancellationToken ct)

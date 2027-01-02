@@ -23,7 +23,18 @@ internal static class Comments
     }
 
     public static async Task<JsonObject> ListAsync(AroniaTestHost host, string query = "", HttpClient? client = null) =>
-        (await (client ?? host.Authoring).GetJson("comments" + query)).Expect(HttpStatusCode.OK).Json;
+        (await AskAsync(host, query, client)).Expect(HttpStatusCode.OK).Json;
+
+    /// <summary>comments.list with its input written as a query, a name repeated for each item of a list.</summary>
+    public static Task<Reply> AskAsync(AroniaTestHost host, string query = "", HttpClient? client = null)
+    {
+        var input = new JsonObject();
+        foreach (var (name, values) in Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(query))
+        {
+            input[name] = name is "ids" or "entries" ? new JsonArray([.. values.Select(v => (JsonNode?)v)]) : name == "limit" ? int.Parse(values.ToString(), System.Globalization.CultureInfo.InvariantCulture) : values.ToString();
+        }
+        return (client ?? host.Authoring).PostJson("comments/list", input);
+    }
 
     public static async Task<JsonObject> GetAsync(AroniaTestHost host, string id, string query = "") =>
         Assert.Single((await ListAsync(host, $"?state=all&ids={id}{query}"))["items"]!.AsArray())!.AsObject();
@@ -134,18 +145,17 @@ public sealed class CommentTests
         while (next is not null);
         Assert.Equal(expected, all);
 
-        Assert.Equal(3, (int)(await Comments.ListAsync(host, "?entry=" + author))["total"]!);
+        Assert.Equal(3, (int)(await Comments.ListAsync(host, "?entries=" + author))["total"]!);
         // A site's list has the shared entries its pages show.
         Assert.Equal(9, (int)(await Comments.ListAsync(host, "?site=main"))["total"]!);
         Assert.Equal(3, (int)(await Comments.ListAsync(host, "?site=docs"))["total"]!);
         Assert.Equal(written.Take(2).Select(w => w.Id).Order(), Comments.Ids(await Comments.ListAsync(host, $"?ids={written[0].Id}&ids={written[1].Id}&ids={Guid.CreateVersion7()}")).Order());
-        (await host.Authoring.GetJson("comments?site=nowhere")).Problem(HttpStatusCode.NotFound, "not_found", "site");
-        (await host.Authoring.GetJson("comments?cursor=x")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
-        (await host.Authoring.GetJson("comments?entry=" + Guid.CreateVersion7())).Problem(HttpStatusCode.NotFound, "not_found", "entry");
-        (await host.Authoring.GetJson("comments?state=closed")).Expect(HttpStatusCode.BadRequest);
+        (await Comments.AskAsync(host, "?site=nowhere")).Problem(HttpStatusCode.NotFound, "not_found", "site");
+        (await Comments.AskAsync(host, "?cursor=x")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        (await Comments.AskAsync(host, "?state=closed")).Expect(HttpStatusCode.BadRequest);
 
         // However many entries a page is about, it takes as many statements.
-        var one = await Database.StatementsAsync(host, () => Comments.ListAsync(host, "?entry=" + author));
+        var one = await Database.StatementsAsync(host, () => Comments.ListAsync(host, "?entries=" + author));
         Assert.InRange(await Database.StatementsAsync(host, () => Comments.ListAsync(host)), 1, one + 1);
     }
 
@@ -367,7 +377,7 @@ public sealed class CommentTests
 
         async Task<List<string>> ChangedAsync(string? changeset = null)
         {
-            var list = await Comments.ListAsync(host, $"?entry={article}" + (changeset is null ? "" : "&changeset=" + changeset));
+            var list = await Comments.ListAsync(host, $"?entries={article}" + (changeset is null ? "" : "&changeset=" + changeset));
             return [.. list["items"]!.AsArray().Where(i => (bool)i!["textChanged"]!).Select(i => (string)i!["id"]!)];
         }
 

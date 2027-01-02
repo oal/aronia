@@ -19,14 +19,10 @@ internal sealed class ListCommentsHandler : IOperationHandler<ListComments, Comm
         {
             _ = await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
-        if (op.Entry is { } reference)
-        {
-            _ = await CommentRules.ReadableEntryAsync(ctx, reference, op.Changeset, ct).ConfigureAwait(false);
-        }
         var filter = new CommentFilter(op.Changeset, ctx.Actor.ReadableSites)
         {
             Site = op.Site,
-            EntryId = op.Entry?.Id,
+            Entries = op.Entries is { } entries ? [.. entries.Select(e => e.Id).Distinct()] : null,
             Ids = op.Ids,
             Resolved = op.State switch { "all" => null, "resolved" => true, _ => false },
             FixedIn = op.FixedIn,

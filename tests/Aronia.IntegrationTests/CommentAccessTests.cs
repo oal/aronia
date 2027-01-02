@@ -79,8 +79,13 @@ public sealed class CommentAccessTests
         Assert.Equal(2, (int)list["total"]!);
         Assert.Equal(new[] { mine, about }.Order(), Comments.Ids(list).Order());
         Assert.Equal(0, (int)(await Comments.ListAsync(host, "?ids=" + hidden, limited))["total"]!);
-        (await limited.GetJson("comments?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "site");
-        (await limited.GetJson("comments?entry=" + docs)).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await Comments.AskAsync(host, "?site=docs", limited)).Problem(HttpStatusCode.NotFound, "not_found", "site");
+        // Another site's entry is left out as one that isn't there is, and says nothing of the others.
+        foreach (var unseen in new[] { docs, Guid.CreateVersion7().ToString() })
+        {
+            Assert.Equal("""{"items":[],"total":0,"next":null}""", (await Comments.ListAsync(host, "?entries=" + unseen, limited)).ToJsonString());
+            Assert.Equal([mine], Comments.Ids(await Comments.ListAsync(host, $"?entries={main}&entries={unseen}", limited)));
+        }
         (await limited.PostJson("comments", new JsonObject { ["entry"] = docs, ["body"] = "Hm." })).Problem(HttpStatusCode.NotFound, "not_found", "entry");
         var changeset = await Cs.CreateAsync(host);
         foreach (var (action, body) in new[] { ("replies", new JsonObject { ["body"] = "Hm." }), ("fixed", new JsonObject { ["changeset"] = changeset }), ("resolve", null), ("reopen", null), ("delete", (JsonObject?)null) })
@@ -126,7 +131,7 @@ public sealed class CommentAccessTests
         var fix = Assert.Single((await Comments.ListAsync(host, client: limited))["items"]!.AsArray())!["fixedIn"]!;
         Assert.Equal((null, null, null, null), (fix["changeset"], fix["title"], fix["state"], fix["owner"]));
         Assert.NotNull(fix["by"]);
-        (await limited.GetJson("comments?fixedIn=" + changeset)).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
+        (await Comments.AskAsync(host, "?fixedIn=" + changeset, limited)).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
         (await limited.PostJson($"comments/{comment}/fixed", new JsonObject { ["changeset"] = changeset })).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
     }
 
