@@ -5,8 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminExtension, ChosenSite, EditorProps, SectionProps } from "@aronia-cms/admin-extensions";
-import { useSite } from "../src/app.js";
+import type { AdminExtension, ChosenSite, EditorProps, SectionProps, WorkingIn } from "@aronia-cms/admin-extensions";
+import { useSite, useWorkingIn as useAdminWorkingIn } from "../src/app.js";
 import type { AdminExtensionConfig } from "../src/config.js";
 import { FormSections } from "../src/editor/Form.js";
 import { resetExtensionEditorsForTests, resetExtensionReportsForTests } from "../src/extensions/ExtensionFieldEditor.js";
@@ -34,6 +34,7 @@ const CHOICES: AdminExtensionConfig = {
 };
 
 const originalImportScript = extensionLoader.importScript;
+let workingRenders: WorkingIn[] = [];
 
 function choicesModule(): AdminExtension {
   return {
@@ -41,6 +42,8 @@ function choicesModule(): AdminExtension {
       component: function ChoicesSection({ path, search }: SectionProps) {
         const chosen = useChosenSite();
         const working = useWorkingIn();
+        const adminWorking = useAdminWorkingIn();
+        workingRenders.push(working);
         const count = useChangeCount();
         const refresh = useRefreshAdmin();
         const go = useSectionNavigate();
@@ -90,6 +93,12 @@ function choicesModule(): AdminExtension {
             <button type="button" data-testid="refresh" onClick={() => refresh("observed")}>
               Refresh
             </button>
+            <button type="button" data-testid="work-in-april" onClick={() => void adminWorking.setChangeset(changesets.april)}>
+              Work in April
+            </button>
+            <button type="button" data-testid="work-in-shared" onClick={() => void adminWorking.setChangeset(null)}>
+              Work in the shared draft
+            </button>
           </div>
         );
       },
@@ -127,6 +136,7 @@ beforeEach(() => {
   resetExtensionEditorsForTests();
   resetExtensionReportsForTests();
   extensionLoader.importScript = originalImportScript;
+  workingRenders = [];
 });
 
 afterEach(() => {
@@ -135,6 +145,7 @@ afterEach(() => {
   resetExtensionEditorsForTests();
   resetExtensionReportsForTests();
   extensionLoader.importScript = originalImportScript;
+  workingRenders = [];
   sessionStorage.clear();
   localStorage.clear();
   vi.restoreAllMocks();
@@ -255,6 +266,13 @@ describe("useChosenSite", () => {
         { id: "events", label: "Events" },
       ],
     });
+  });
+
+  it("gives no site when the chosen site is one the person can't read", async () => {
+    showSection(libraryHost({ twoSites: true, oneSiteAccess: true }), { site: "events" });
+    await screen.findByRole("heading", { level: 1, name: "Choices" });
+    await waitFor(() => expect(readChosen().ready).toBe(true));
+    expect(readChosen()).toEqual({ ready: true, site: null, allSites: false, sites: [{ id: "main", label: "Library" }] });
   });
 
   it("is ready with no sites and the admin's site when access.mine failed", async () => {
@@ -431,6 +449,53 @@ describe("useWorkingIn", () => {
     fail = true;
     fireEvent.click(screen.getByTestId("layer-new"));
     await waitFor(() => expect(screen.getByTestId("asked").textContent).toMatch(/^new:error:/));
+  });
+
+  it("keeps the whole answer and both functions when only the change count rises", async () => {
+    const { queries } = showSection(libraryHost(), { workIn: changesets.april });
+    await screen.findByRole("heading", { level: 1, name: "Choices" });
+    await waitFor(() => expect(readWorking()).toEqual({ changeset: changesets.april, shownNew: changesets.april, shownHours: changesets.april }));
+    const before = workingRenders.at(-1)!;
+    const countBefore = Number(screen.getByTestId("count").textContent);
+    const from = workingRenders.length;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["content", "change-count"] });
+    });
+    await waitFor(() => expect(Number(screen.getByTestId("count").textContent)).toBeGreaterThan(countBefore));
+    const after = workingRenders.slice(from);
+    expect(after.length).toBeGreaterThan(0);
+    for (const seen of after) {
+      expect(seen).toBe(before);
+      expect(seen.layerFor).toBe(before.layerFor);
+      expect(seen.layerShown).toBe(before.layerShown);
+    }
+  });
+
+  it("reads the tab's current changeset through the same layerFor function before and after a switch", async () => {
+    showSection(libraryHost());
+    await screen.findByRole("heading", { level: 1, name: "Choices" });
+    await waitFor(() => expect(readWorking()).toEqual({ changeset: null, shownNew: null, shownHours: null }));
+    const before = workingRenders.at(-1)!;
+    const layerFor = before.layerFor;
+    let shared: string | null = "unset";
+    await act(async () => {
+      shared = await layerFor(null);
+    });
+    expect(shared).toBeNull();
+
+    fireEvent.click(screen.getByTestId("work-in-april"));
+    await waitFor(() => expect(readWorking().changeset).toBe(changesets.april));
+    const after = workingRenders.at(-1)!;
+    expect(after).not.toBe(before);
+    expect(after.changeset).toBe(changesets.april);
+    expect(after.layerShown).not.toBe(before.layerShown);
+    expect(after.layerFor).toBe(layerFor);
+
+    let april: string | null = "unset";
+    await act(async () => {
+      april = await layerFor(null);
+    });
+    expect(april).toBe(changesets.april);
   });
 });
 

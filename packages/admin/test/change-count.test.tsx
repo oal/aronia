@@ -1,7 +1,7 @@
 // The change count an extension's section reads with useChangeCount (docs/spec/13-admin.md#extensions): it rises
 // after a change, on the live events that show content or a changeset changed, but not on typing, presence or focus;
 // and it keeps going while nothing shows it, without drawing the app's root again.
-import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientProvider, onlineManager, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { Profiler, useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -89,14 +89,17 @@ function WatchedProbe(): ReactNode {
   const live = useLiveState();
   const entries = useRef(0);
   const presenceReads = useRef(0);
+  const controlReads = useRef(0);
   const entriesQuery = useQuery({ queryKey: ["entries", "probe"], queryFn: async () => ++entries.current });
   const presenceQuery = useQuery({ queryKey: ["presence", "probe"], queryFn: async () => ++presenceReads.current });
+  const controlQuery = useQuery({ queryKey: ["control", "probe"], queryFn: async () => ++controlReads.current, staleTime: 0 });
   return (
     <>
       <output data-testid="count">{count}</output>
       <output data-testid="live">{live}</output>
       <output data-testid="entries">{entriesQuery.data ?? 0}</output>
       <output data-testid="presence-reads">{presenceQuery.data ?? 0}</output>
+      <output data-testid="control-reads">{controlQuery.data ?? 0}</output>
     </>
   );
 }
@@ -110,6 +113,7 @@ afterEach(() => {
   cleanup();
   sessionStorage.clear();
   localStorage.clear();
+  onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -150,7 +154,7 @@ describe("the change count", () => {
     }
   });
 
-  it("stays on entry.draftSaved past LISTS_MS, presence and window focus", async () => {
+  it("stays on entry.draftSaved past LISTS_MS, presence and coming back to the tab", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       const feed = liveFeed([
@@ -166,6 +170,7 @@ describe("the change count", () => {
       // `ready` reads presence again, a moment after it comes.
       await waitFor(() => expect(screen.getByTestId("presence-reads").textContent).toBe("2"));
       await waitFor(() => expect(screen.getByTestId("entries").textContent).toBe("1"));
+      await waitFor(() => expect(screen.getByTestId("control-reads").textContent).toBe("1"));
       const count = () => Number(screen.getByTestId("count").textContent);
       const before = count();
 
@@ -188,12 +193,33 @@ describe("the change count", () => {
       expect(count()).toBe(before);
 
       await act(async () => {
-        window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("visibilitychange"));
         await vi.advanceTimersByTimeAsync(10);
       });
+      await waitFor(() => expect(screen.getByTestId("control-reads").textContent).toBe("2"));
       expect(count()).toBe(before);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("rises while offline", async () => {
+    const queries = testQueryClient();
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(libraryHost()), { live: false })} queries={queries}>
+        <CountProbe />
+      </FakeAdmin>,
+    );
+    await waitFor(() => expect(screen.getByTestId("count").textContent).toBe(String(queries.getQueryData(["content", "change-count"]))));
+    const start = Number(screen.getByTestId("count").textContent);
+    onlineManager.setOnline(false);
+    try {
+      await act(async () => {
+        await refreshAfterChange(queries, null);
+      });
+      await waitFor(() => expect(Number(screen.getByTestId("count").textContent)).toBe(start + 1));
+    } finally {
+      onlineManager.setOnline(true);
     }
   });
 

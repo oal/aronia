@@ -1,6 +1,6 @@
 // The hooks an extension's section asks about the person's choices: the site, where edits go, and reading content again.
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { ChosenSite, SiteOption, WorkingIn } from "@aronia-cms/admin-extensions";
 import { useAccess, useSite, useWorkingIn as useTabWorkingIn } from "../../app.js";
 import { refreshAfterChange } from "../../components/refresh.js";
@@ -27,8 +27,9 @@ export function useChosenSite(): ChosenSite {
   );
   const allSitesChosen = ready && all;
   // If access.mine failed, the person's sites aren't known and the site is as useSite says. Once access.mine is known,
-  // a person who reads no site has no site, even if useSite still names one.
-  const site = !ready || allSitesChosen || (access.data !== undefined && sites.length === 0) ? null : chosenSite;
+  // a chosen site that isn't one of the sites the person reads gives no site (never another one silently).
+  const chosenIsRead = access.data === undefined || (chosenSite !== null && sites.some((site) => site.id === chosenSite));
+  const site = !ready || allSitesChosen || !chosenIsRead ? null : chosenSite;
   const choose = useCallback(
     (id: string) => {
       if (!sites.some((site) => site.id === id)) {
@@ -46,9 +47,12 @@ export function useChosenSite(): ChosenSite {
 export function useWorkingIn(): WorkingIn {
   useSectionName("useWorkingIn");
   const { changeset } = useTabWorkingIn();
+  const current = useRef(changeset);
+  current.current = changeset;
   const layerForHere = useLayerFor();
   const layerShownHere = useLayerShown();
-  const layerFor = useCallback((entry: string | null) => layerForHere(changeset, entry), [layerForHere, changeset]);
+  // Reads the tab's changeset when called, so a handler that holds this function across a switch writes to the new layer.
+  const layerFor = useCallback((entry: string | null) => layerForHere(current.current, entry), [layerForHere]);
   const layerShown = useCallback((entry: string | null) => layerShownHere(changeset, entry), [layerShownHere, changeset]);
   return useMemo(() => ({ changeset, layerShown, layerFor }), [changeset, layerShown, layerFor]);
 }

@@ -75,7 +75,10 @@ export function useLayerFor(): (changeset: string | null, entry: string | null) 
 export function useLayerShown(): (changeset: string | null, entry: string | null) => string | null {
   const { changeset: working, chosen } = useWorkingIn();
   const { data } = useWorkingChangeset();
-  return (changeset, entry) => (changeset !== null && changeset === working && data && !takesEntry(data, entry, chosen.current) ? null : changeset);
+  return useCallback(
+    (changeset, entry) => (changeset !== null && changeset === working && data && !takesEntry(data, entry, chosen.current) ? null : changeset),
+    [working, chosen, data],
+  );
 }
 
 /** Where a new entry goes, and the changeset it becomes part of though that was sent, which the person agrees to first. */

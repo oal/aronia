@@ -106,7 +106,10 @@ export interface SiteOption {
 export interface ChosenSite {
   /** False until the sites and the choice are known: read nothing until then. */
   readonly ready: boolean;
-  /** The one site to work in. Null under All sites, while not ready, and when there is no site. */
+  /**
+   * The one site to work in. Null under All sites, while not ready, when the chosen site isn't one the person reads, and
+   * when there is no site. When this is null and `sites` is not empty, let the person choose one.
+   */
   readonly site: string | null;
   /** All sites is chosen: let the person choose one, or show all. */
   readonly allSites: boolean;
