@@ -176,6 +176,7 @@ export function Notice({ tone, title, children, role, testId }: NoticeProps): Re
 
 // The components and hooks an extension's section draws whole pages with (extensions/shared).
 export { Badge, Dialog, DocumentPage, DocumentPart, Drawer, EmptyDocument, Icon, Loading, NotFound, ProblemNotice, SectionTabs, SiteName, TextAreaField, Toast } from "./shared/components.js";
+export { FilterChoice, ListPage, NothingMatches } from "./shared/lists.js";
 export { confirmed, dryRun, dryRunOutdated, isAroniaError, isSignInRequired, useActorName, useFormats, useMe } from "./shared/hooks.js";
 export { useChangeCount } from "../components/refresh.js";
 // The section's own link, navigation, entry link and leave question (extensions/sections/runtime.tsx).
