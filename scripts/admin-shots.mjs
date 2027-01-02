@@ -17,7 +17,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { quiet, trackContext } from "./quiet.mjs";
+import { quiet, trackContext, withoutTips } from "./quiet.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Read when first used: the table of parts below is imported (and printed) without the workspace being installed.
@@ -278,25 +278,6 @@ const VIEWPORTS = {
   tablet: { viewport: { width: 1024, height: 900 }, deviceScaleFactor: 1 },
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 };
-
-/**
- * The editor's tips (docs/spec/13-admin.md#tips) as seen by everyone, in every page of this browser: they come and go by what a person has
- * done before, and would be in the flows' pictures. `packages/admin/test/tips.test.tsx` has the tips themselves.
- */
-export function withoutTips(browser) {
-  const newContext = browser.newContext.bind(browser);
-  browser.newContext = async (options) => {
-    const context = await newContext(options);
-    await context.addInitScript(() => {
-      const getItem = Storage.prototype.getItem;
-      Storage.prototype.getItem = function (key) {
-        return String(key).startsWith("aronia:tips:") ? '["publish","request","edit"]' : getItem.call(this, key);
-      };
-    });
-    return context;
-  };
-  return browser;
-}
 
 /** The admin's read of the model (schema.get). */
 const SCHEMA_READ = (url) => url.pathname === "/api/authoring/v1/schema";

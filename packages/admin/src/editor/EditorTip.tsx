@@ -44,6 +44,24 @@ export function useEditorTip(user: string | null, offers: Readonly<Record<Tip, b
   return { tip, see };
 }
 
+/**
+ * Whether something lies over the editor's stage: a dialog, a menu, or the panel or the drawer where it covers the page. Each takes what is
+ * under it out of reach with `inert` or `aria-hidden`, which also keeps the live region there from being heard.
+ */
+export function useStageCovered(slot: Element | null): boolean {
+  const [covered, setCovered] = useState(false);
+  useLayoutEffect(() => {
+    const stage = slot?.closest(".editor")?.querySelector(".editor-stage");
+    if (!stage) return;
+    const look = () => setCovered(stage.closest('[inert], [aria-hidden="true"]') !== null);
+    look();
+    const observer = new MutationObserver(look);
+    for (let el: Element | null = stage; el !== null; el = el.parentElement) observer.observe(el, { attributes: true, attributeFilter: ["inert", "aria-hidden"] });
+    return () => observer.disconnect();
+  }, [slot]);
+  return covered;
+}
+
 /** Whether something was saved here and then left alone for a moment; it stays so while the person writes on. */
 export function useSavedAndPaused(savedAt: string | null, saved: boolean): boolean {
   const [paused, setPaused] = useState(false);

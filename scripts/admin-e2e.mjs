@@ -21,7 +21,8 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, endTimesFlow, extensionsFlow, firstClickFlow, formsFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, matchedFlow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected, withoutTips } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, endTimesFlow, extensionsFlow, firstClickFlow, formsFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, matchedFlow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
+import { withoutTips } from "./quiet.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);

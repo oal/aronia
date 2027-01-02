@@ -1,7 +1,7 @@
 // The editor's tips and the guide's links (docs/spec/13-admin.md#tips, #help): each tip at its moment, in the words for who may
 // publish and who must ask, once per person; and the chapter for what is open.
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TIP_PAUSE_MS } from "../src/editor/EditorTip.js";
 import { chapterFor, GUIDE } from "../src/model/guide.js";
 import { readTips, TIPS, tipsKey, writeTips } from "../src/model/tips.js";
@@ -150,6 +150,48 @@ describe("the editor's tips", () => {
     expect(tip()!.textContent).toContain("You are working in Spring issue");
     close();
     expect(shownTip()).toBe("edit");
+  });
+
+  it("says nothing of Edit to someone who used it before its tip came", async () => {
+    open(host(), `?changeset=${REQUEST}`);
+    await waitFor(() => expect(shownTip()).toBe("request"));
+    fireEvent.click(screen.getByTestId("editor-mode-edit"));
+    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-mode")).toBe("edit"));
+    fireEvent.click(screen.getByTestId("editor-mode-browse"));
+    await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-mode")).toBe("browse"));
+    close();
+    expect(tip()).toBeNull();
+  });
+
+  it("waits while a dialog is open, and comes when it closes", async () => {
+    writeTips(ME, ["edit"]);
+    open(host(), "?mode=edit");
+    await type("Hello again");
+    fireEvent.click(screen.getByTestId("working-in"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New request…" }));
+    await screen.findByRole("dialog", { name: "New request" });
+    await act(() => new Promise((resolve) => setTimeout(resolve, TIP_PAUSE_MS + 300)));
+    expect(tip()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(shownTip()).toBe("publish"), { timeout: 3000 });
+  });
+
+  it("stays closed for the next entry where the browser keeps nothing", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("no storage");
+    });
+    try {
+      const { router } = open();
+      await waitFor(() => expect(shownTip()).toBe("edit"));
+      close();
+      await act(() => router.navigate({ to: "/entries/$id", params: { id: OTHER }, search: {} }));
+      await screen.findByTestId("editor-mode-edit");
+      await settled();
+      expect(tip()).toBeNull();
+    } finally {
+      setItem.mockRestore();
+      writeTips(ME, []);
+    }
   });
 
   it("follows another tab of the browser", async () => {

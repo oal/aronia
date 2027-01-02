@@ -77,6 +77,7 @@ What needs the person now, and what they were doing. The sections come in this o
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
 
 - **A changeset is in one section only**, so nothing looks like two jobs.
+- With nothing at all it says how to begin.
 - **An entry's row opens it in the shared draft**, and says so when that leaves the changeset the tab works in. It opens in Edit, with the caret at the
   end of the text ([Write mode](#write-mode)).
 
@@ -271,14 +272,14 @@ site has no preview.
 
 ### Tips
 
-There is no tour. A line on the bar explains one of its buttons the first time it matters, with an arrow to the button and a ring around it:
+There is no tour. A line on the bar explains one of its buttons the first time it matters, with an arrow to it and a ring around it:
 
 - **Edit**, when a page is open in Browse.
 - **Publish…** or **Ask for approval…**, once an edit is saved and the person has paused.
 - **The [Edits go to](#where-edits-go) switch**, when the tab works in a changeset.
 
-One shows at a time, and none comes while something lies over the page. **Got it** ends a tip for good, and so does pressing Edit
-or Publish… instead. What a person has seen is kept in the browser. A tip is announced, and never takes the focus.
+One shows at a time, and none comes while something lies over the page. **Got it** ends a tip for good, as does pressing Edit
+or Publish…. What a person has seen is kept in the browser. A tip is announced, and never takes the focus.
 
 ### Write mode
 

@@ -48,7 +48,7 @@ import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 import { AddressNeeds } from "./preview/AddressNeeds.js";
 import { EditHere, writable } from "./preview/EditHere.js";
 import { NoEntryHere } from "./preview/NoEntryHere.js";
-import { EditorTip, useEditorTip, useSavedAndPaused } from "./EditorTip.js";
+import { EditorTip, useEditorTip, useSavedAndPaused, useStageCovered } from "./EditorTip.js";
 import { EditorLayout, useEditorFrame, type PaneSpec, type StageView } from "./EditorStage.js";
 import { EntryPanel } from "./EntryPanel.js";
 import { useLeaveCheck } from "./leave.js";
@@ -1512,6 +1512,7 @@ function Editor({
   // The tips about the bar, for who can write here: each while the button it is about is there, and no other page has the stage.
   const tipped = canWrite && away === null && !covered && !frame.pending;
   const wroteHere = useSavedAndPaused(saving.savedAt, saving.state === "saved");
+  const under = useStageCovered(frame.tip);
   const { tip, see } = useEditorTip(
     me?.user.id ?? null,
     {
@@ -1519,14 +1520,14 @@ function Editor({
       publish: tipped && wroteHere && main?.kind === "publish",
       request: tipped && target.changeset !== null && workingState.state === "open",
     },
-    field !== null,
+    field !== null || under,
   );
-  // Pressing Edit is what its tip asks for.
-  const tippedEdit = useRef(false);
+  // Going from Browse to Edit is what its tip asks for, whether it showed or not.
+  const wasIn = useRef(mode);
   useEffect(() => {
-    if (tippedEdit.current && mode === "edit") see("edit");
-    tippedEdit.current = tip === "edit";
-  }, [tip, mode]);
+    if (wasIn.current === "browse" && mode === "edit") see("edit");
+    wasIn.current = mode;
+  }, [mode]);
   const tipWords =
     tip === "edit"
       ? { title: t("tip.edit.title"), text: t("tip.edit", { edit: t("mode.edit") }) }

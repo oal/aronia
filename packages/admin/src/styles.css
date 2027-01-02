@@ -6625,6 +6625,20 @@ img.ProseMirror-separator {
 :root:has(.editor-tip[data-tip-shown="request"]) .bar [data-tip="request"] {
   --tip: var(--bar-cs-ink);
 }
+/* The focus goes outside the ring, with the bar showing between them. */
+:root:has(.editor-tip) .bar [data-tip]:focus-visible {
+  outline-offset: 5px;
+}
+@media (forced-colors: active) {
+  .editor-tip {
+    border-bottom: 3px solid Highlight;
+  }
+  :root:has(.editor-tip[data-tip-shown="edit"]) .bar [data-tip="edit"]:not(:focus-visible),
+  :root:has(.editor-tip[data-tip-shown="publish"]) .bar [data-tip="publish"]:not(:focus-visible),
+  :root:has(.editor-tip[data-tip-shown="request"]) .bar [data-tip="request"]:not(:focus-visible) {
+    outline: 3px solid Highlight;
+  }
+}
 /* Under the line and over the button, however far down in the bar the button is. A browser without anchors has the ring alone. */
 @supports (anchor-name: --a) {
   :root:has(.editor-tip[data-tip-shown="edit"]) .bar [data-tip="edit"],
@@ -6646,6 +6660,12 @@ img.ProseMirror-separator {
   }
   :root:has(.editor-tip[data-tip-shown="request"]) .bar::after {
     background: var(--bar-cs-ink);
+  }
+  @media (forced-colors: active) {
+    :root:has(.editor-tip[data-tip-shown]) .bar::after {
+      background: Highlight;
+      forced-color-adjust: none;
+    }
   }
 }
 /* On a phone the tools come with the caret, in the bar's colours; the document's foot gives them their room. */
@@ -8543,7 +8563,7 @@ img.ProseMirror-separator {
 :root[data-field-drawer] .app .bar {
   visibility: hidden;
 }
-:root[data-field-drawer] .editor-tools {
+:root[data-field-drawer] :is(.editor-tools, .editor-tip) {
   display: none;
 }
 .field-drawer {

@@ -8,8 +8,13 @@ export const TIPS: readonly Tip[] = ["publish", "request", "edit"];
 
 export const tipsKey = (user: string | null) => `aronia:tips:${user ?? "-"}`;
 
-/** The tips the person has seen (none the first time, or without storage). */
+/** What the browser wouldn't keep, until the page loads again. */
+const unkept = new Map<string, readonly Tip[]>();
+
+/** The tips the person has seen (none the first time). */
 export function readTips(user: string | null): readonly Tip[] {
+  const here = unkept.get(tipsKey(user));
+  if (here !== undefined) return here;
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(tipsKey(user)) ?? "[]");
     return Array.isArray(kept) ? TIPS.filter((tip) => kept.includes(tip)) : [];
@@ -21,7 +26,8 @@ export function readTips(user: string | null): readonly Tip[] {
 export function writeTips(user: string | null, seen: readonly Tip[]): void {
   try {
     localStorage.setItem(tipsKey(user), JSON.stringify(seen));
+    unkept.delete(tipsKey(user));
   } catch {
-    // Without storage a tip that was closed stays closed until the page loads again.
+    unkept.set(tipsKey(user), seen);
   }
 }
