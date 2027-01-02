@@ -295,6 +295,24 @@ describe("a selection", () => {
     expect(posted.filter((m) => m.type === "aronia:selection")).toHaveLength(count);
   });
 
+  it("in a link, a date or a component's fixed label names its field and quotes what the page shows, and is marked from that", async () => {
+    const { comments, last, markers } = page(
+      `<a data-aronia="e1:en:sections[a].callToAction" href="/soups">More soups</a><time data-aronia="e1:en:publishedOn">14 December 2026</time><section data-aronia="e1:en:openingHours"><h2>Opening hours</h2></section>`,
+    );
+    comments({ marks: [] });
+    for (const [selector, path, quote] of [["a", "sections[a].callToAction", "More soups"], ["time", "publishedOn", "14 December 2026"], ["h2", "openingHours", "Opening hours"]] as const) {
+      const text = document.querySelector(selector)!.firstChild!;
+      press();
+      selectWords(text, 0, quote.length);
+      release();
+      await settle();
+      expect(last("selection")!["selection"]).toMatchObject({ entry: "e1", locale: "en", path, quote });
+      comments({ marks: [{ ...words, path, quote }] });
+      expect(last("marks")).toMatchObject({ found: ["c1"] });
+      expect(markers()).toHaveLength(1);
+    }
+  });
+
   it("isn't said before the person did something here, or to an admin that didn't ask", async () => {
     const { comments, last } = page();
     comments();

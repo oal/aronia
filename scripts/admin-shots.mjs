@@ -11830,7 +11830,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
       type: "article",
       site: "main",
       locale: "en",
-      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", publishedOn: "2026-12-14", kind: "guide", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`), sections: [{ type: "hero", fields: { headline: "More soups", callToAction: { kind: "external", url: "https://example.com/soups" } } }] },
+      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", publishedOn: "2026-12-14", kind: "guide", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`), sections: [{ type: "hero", fields: { headline: "More soups", callToAction: { kind: "external", href: "https://example.com/soups" } } }] },
     })
   ).entry.id;
   await asDev("POST", `entries/${article}/publish`, {});
