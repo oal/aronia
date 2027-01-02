@@ -131,6 +131,11 @@ describe("a press", () => {
     expect(last("chosen")).toEqual({ type: "aronia:chosen", version, id: "c1" });
     markers()[0]!.click();
     expect(last("chosen")).toEqual({ type: "aronia:chosen", version, id: "c1", marker: true });
+    // The press leaves the page's selection alone, and the frame takes the focus all the same: the admin hears no frame without it.
+    const focus = vi.spyOn(window, "focus");
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, composed: true });
+    markers()[0]!.dispatchEvent(down);
+    expect([down.defaultPrevented, focus.mock.calls.length]).toEqual([true, 1]);
     const before = posted.length;
     expect(click(p.querySelector("a")!)).toBe(false);
     click(p, { detail: 2 });

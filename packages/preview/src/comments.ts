@@ -10,6 +10,7 @@ import { blockAround, fieldTexts, findQuote, piecesOf, quoteOf, selectedIn, type
 import type { CommentMark, CommentSelection, CommentsMessage, MarksMessage, RegionRect } from "./protocol.js";
 
 const STYLE = `:host{all:initial!important;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483645!important;--open:var(--aronia-comment-color,#4a40b4);--fixed:var(--aronia-comment-fixed-color,#0f6b66)}
+.end{position:absolute;left:0;width:1px;height:1px;pointer-events:none}
 .words>div{position:absolute;box-sizing:border-box;pointer-events:none;--tone:var(--open);border-bottom:2px solid var(--tone);background:color-mix(in srgb,var(--tone) 12%,transparent)}
 .words>.dark{--open:var(--aronia-comment-color,#aeb3f7);--fixed:var(--aronia-comment-fixed-color,#5cc2b9);--tone:var(--open)}
 .words>.fixed{--tone:var(--fixed)}
@@ -105,6 +106,8 @@ export class PageComments {
   private readonly words: HTMLElement;
   private readonly markers: HTMLElement;
   private readonly pictureButton: HTMLButtonElement;
+  /** Lets a short page scroll until the thread has room under the words, without touching its layout. */
+  private readonly end: HTMLElement;
   private asked: CommentsMessage | null = null;
   private found: Found[] = [];
   private said = "";
@@ -143,9 +146,16 @@ export class PageComments {
     this.pictureButton.hidden = true;
     this.pictureButton.append(this.icon(), doc.createElement("span"));
     this.pictureButton.addEventListener("click", () => this.onPicture());
-    shadow.append(style, this.words, this.markers, this.pictureButton);
-    // A press on what the overlay drew is no press on the page, and takes no selection away.
-    shadow.addEventListener("mousedown", (event) => event.preventDefault());
+    this.end = doc.createElement("div");
+    this.end.className = "end";
+    this.end.hidden = true;
+    shadow.append(style, this.words, this.markers, this.pictureButton, this.end);
+    // A press on what the overlay drew is no press on the page, and takes no selection away. The frame takes the focus by hand, which
+    // that stops too: the admin hears only a frame that has it.
+    shadow.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      this.win.focus();
+    });
     doc.body.appendChild(this.root);
     doc.addEventListener("selectionchange", this.onSelection);
     for (const type of ["pointerup", "pointercancel"] as const) doc.addEventListener(type, this.onRelease, true);
@@ -158,7 +168,10 @@ export class PageComments {
     const before = this.asked?.chosen ?? null;
     this.asked = message;
     if (message.chosen !== null && message.chosen !== before) this.reveal = message.chosen;
-    else if (message.chosen === null) this.reveal = null;
+    else if (message.chosen === null) {
+      this.reveal = null;
+      this.end.hidden = true;
+    }
     this.markers.setAttribute("aria-label", message.messages.list ?? "Comments");
     this.pictureButton.lastElementChild!.textContent = message.messages.comment ?? "Comment";
     if (!message.select) {
@@ -435,7 +448,10 @@ export class PageComments {
     const bottom = y + Math.min(height, view / 3);
     if (y >= 50 && bottom <= (narrow ? view * 0.4 : view - Math.min(THREAD_ROOM, view / 2))) return;
     const still = typeof this.win.matchMedia === "function" && this.win.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    this.win.scrollTo({ top: Math.max(0, this.win.scrollY + y - view * (narrow ? REVEALED_AT_NARROW : REVEALED_AT)), left: this.win.scrollX, behavior: still ? ("instant" as ScrollBehavior) : behavior });
+    const top = Math.max(0, this.win.scrollY + y - view * (narrow ? REVEALED_AT_NARROW : REVEALED_AT));
+    this.end.hidden = false;
+    this.end.style.top = `${top + view - 1}px`;
+    this.win.scrollTo({ top, left: this.win.scrollX, behavior: still ? ("instant" as ScrollBehavior) : behavior });
   }
 
   /** The marked words at a point; of two, the shorter. */
