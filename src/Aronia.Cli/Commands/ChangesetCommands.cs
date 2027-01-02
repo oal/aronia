@@ -419,7 +419,7 @@ internal static class ChangesetCommands
         (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor.Agent ? "your own changeset" : "the shared draft";
 
     /// <summary>The changeset named, else the write target, else (for an agent) its own agent changeset, where its writes go.</summary>
-    private static async Task<string> ChangesetAsync(Connection connection, string? given, CancellationToken ct)
+    internal static async Task<string> ChangesetAsync(Connection connection, string? given, CancellationToken ct)
     {
         if (given is not null)
         {

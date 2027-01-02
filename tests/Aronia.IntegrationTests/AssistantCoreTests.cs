@@ -29,8 +29,8 @@ public sealed class AssistantCoreTests
     /// <summary>The tools 08 lists under "Its tools".</summary>
     private static readonly string[] AssistantTools =
     [
-        "add_locale", "check_address", "create_entry", "delete_entry", "diff_versions", "find_entries", "get_changeset", "get_entry", "get_history", "get_version", "list_redirects", "list_tree",
-        "move_entry", "request_review", "restore_version", "search", "update_entry", "validate_changeset", "where_used",
+        "add_locale", "check_address", "create_entry", "delete_entry", "diff_versions", "find_entries", "get_changeset", "get_entry", "get_history", "get_version", "list_comments", "list_redirects", "list_tree",
+        "mark_comment_fixed", "move_entry", "reply_to_comment", "request_review", "restore_version", "search", "update_entry", "validate_changeset", "where_used",
     ];
 
     private static Task<AroniaTestHost> StartAsync(bool blocking = false) =>

@@ -103,7 +103,7 @@ public static class LiveRules
     public static bool MayAsk(Actor actor, string type)
     {
         if (type.StartsWith("entry.", StringComparison.Ordinal) || type.StartsWith("changeset.", StringComparison.Ordinal)
-            || type.StartsWith("draft.", StringComparison.Ordinal) || type is LiveEvents.Presence or LiveEvents.Claim)
+            || type.StartsWith("draft.", StringComparison.Ordinal) || EventTypes.IsComment(type) || type is LiveEvents.Presence or LiveEvents.Claim)
         {
             return actor.ReadsContent;
         }

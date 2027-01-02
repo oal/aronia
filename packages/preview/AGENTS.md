@@ -10,6 +10,9 @@
   `builtins.ts` (`onPageFields`).
 - A rich-text block's stega mark is written before its text (`Stega.MarkBefore`), a plain
   value's after it: the overlay tells them apart by that (`opensWithMark`).
+- Comments (`comments.ts`, `quote.ts`): the browser tints the words (CSS custom highlights), the rest is in a shadow root of its own. Never write to the site's elements.
+  What the overlay draws is placed through `placingOn` (`layer.ts`), as a site may position or zoom its `body`. A press the overlay cancels must still
+  focus the frame, or the admin doesn't hear it. The demonstration runs this code (`packages/admin/demo/preview-comments.ts`).
 - The overlay trusts only the admin origin the
   host confirms (`IPreviewAdminOrigin`, `Aronia:Admin:Origin`); never fall back to the referrer.
 - Every request a preview frame makes

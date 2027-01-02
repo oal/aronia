@@ -192,6 +192,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    `clients.rotateSecret` and `clients.delete` take it before changing the client row; schema actions that write
    tokens (renaming a visibility group, removing a site) take it after the publish and entry locks before their writes.
 
+   A comment's locks ([15](../spec/15-comments.md#locks)) come after the changeset's and the entries'.
+
    Queued account emails (`recovery_requests`) follow the user's row: `users.recovery` reads the oldest without locking it,
    locks its user's row, then claims the row by id, and user operations lock the user's row before deleting their queued
    emails (`users.invite`, `users.recover`, `users.disable`, `users.revokeInvitation`, `users.delete`). Invitation and

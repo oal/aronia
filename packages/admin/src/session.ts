@@ -4,6 +4,7 @@
 import { forgetReviewed } from "./pages/compare/reviewed.js";
 import { forgetConversations, forgetConversationsHere } from "./assistant/conversation.js";
 import { forgetIntents } from "./model/intents.js";
+import { forgetTyped } from "./comments/typed.js";
 import { forgetTexts } from "./model/keptText.js";
 import { forgetRecent } from "./model/recent.js";
 import { forgetWorkingIn } from "./model/workingIn.js";
@@ -167,6 +168,7 @@ export class Session {
     this.current = null;
     forgetWorkingIn();
     forgetIntents();
+    forgetTyped();
     forgetConversationsHere();
     this.env.drop?.();
     this.env.navigate(url);
@@ -198,6 +200,7 @@ export class Session {
   async signOut(): Promise<void> {
     forgetRecent();
     forgetTexts();
+    forgetTyped();
     forgetReviewed();
     forgetWorkingIn();
     forgetIntents();

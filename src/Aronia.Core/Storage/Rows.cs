@@ -985,3 +985,57 @@ public sealed record VersionOverlayRow(Guid LayerId, Guid ChangesetId, string Si
 
 /// <summary>A version overlay's document, and for a tree page the sort key of its place.</summary>
 public sealed record StoredOverlayDocument(Query.OverlayDocument Document, string? SortKey);
+
+/// <summary>
+/// A comment on an entry (docs/spec/15-comments.md), without its replies. Open until <see cref="ResolvedAt"/> is set.
+/// <see cref="FixedIn"/> is the changeset it is fixed in, and the three after it who said so and when.
+/// </summary>
+public sealed record CommentRow(
+    Guid Id,
+    Guid EntryId,
+    string? SiteId,
+    string? Locale,
+    string? Path,
+    string? Quote,
+    string? Before,
+    string? After,
+    string Body,
+    Operations.ActorRef Author,
+    bool Agent,
+    DateTimeOffset CreatedAt,
+    Guid? FixedIn = null,
+    Operations.ActorRef? FixedBy = null,
+    bool FixedAgent = false,
+    DateTimeOffset? FixedAt = null,
+    Operations.ActorRef? ResolvedBy = null,
+    DateTimeOffset? ResolvedAt = null)
+{
+    /// <summary>In how many places the field's text had the quote when the comment was written: 0, 1, or 2 for more. Null without a quote or a text.</summary>
+    public int? Quoted { get; init; }
+}
+
+public sealed record CommentReplyRow(Guid Id, Guid CommentId, string Body, Operations.ActorRef Author, bool Agent, DateTimeOffset CreatedAt);
+
+/// <summary>A comment that a changeset's publish or abandoning changed, with its entry's type and the changeset the entry exists only in.</summary>
+public sealed record CommentChange(Guid Id, Guid EntryId, string Type, string? SiteId, string? Locale, string? Path, Guid? CreatedIn);
+
+/// <summary>
+/// Which comments: of entries that aren't deleted and exist in <see cref="Layer"/> (null: outside every changeset), and in <see cref="Sites"/>
+/// or no site (null: every site). Each other member narrows it when it isn't null.
+/// </summary>
+public sealed record CommentFilter(Guid? Layer, IReadOnlyCollection<string>? Sites)
+{
+    /// <summary>Of this site's entries and shared ones.</summary>
+    public string? Site { get; init; }
+
+    public IReadOnlyCollection<Guid>? Entries { get; init; }
+
+    public IReadOnlyCollection<Guid>? Ids { get; init; }
+
+    public bool? Resolved { get; init; }
+
+    public Guid? FixedIn { get; init; }
+}
+
+/// <summary>A comment's place in a list: by entry, then oldest first.</summary>
+public sealed record CommentPosition(Guid EntryId, DateTimeOffset CreatedAt, Guid Id);

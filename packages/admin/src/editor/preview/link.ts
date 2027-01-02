@@ -15,6 +15,9 @@ import {
   MAX_BLOCKS as MAX_OUTLINE_BLOCKS,
   PREVIEW_PROTOCOL_VERSION as PROTOCOL_VERSION,
   type AdminMessage,
+  type CommentMark,
+  type CommentSelection,
+  type CommentsMessage,
   type EditableField,
   type FocusRequest,
   type HighlightMessage,
@@ -24,11 +27,12 @@ import {
   type OutlineStyle,
   type PageEdit,
   type PatchMessage,
+  type RegionRect as Rect,
   type ScrollPosition,
 } from "@aronia-cms/preview/protocol";
 
 export { MAX_OUTLINE_BLOCKS };
-export { readPreviewMessage } from "@aronia-cms/preview/protocol";
+export { MAX_COMMENT_MARKS, readPreviewMessage } from "@aronia-cms/preview/protocol";
 export type { FocusRequest, OutlineBlock, PageEdit, ScrollPosition };
 export type { EditOffer, RegionRect, RegionUpdate } from "@aronia-cms/preview/protocol";
 
@@ -327,6 +331,17 @@ export interface Highlight {
   path?: string;
 }
 
+/** The comments the page marks (docs/spec/15-comments.md#in-the-admin), the chosen one, and whether the person may write one. */
+export type PageMarks = Omit<CommentsMessage, "type" | "version">;
+export type { CommentMark, CommentSelection };
+
+/** What the page says of comments, after the pane checked that the person did it; `loaded` once a page's overlay listens. */
+export type CommentsSaid =
+  | { kind: "loaded" }
+  | { kind: "selection"; selection: CommentSelection | null; write: boolean }
+  | { kind: "chosen"; id: string | null; marker: boolean }
+  | { kind: "marks"; found: readonly string[]; entries: readonly string[]; chosen: { id: string; rect: Rect } | null };
+
 /** A plain text field's value as the form shows it, for the page to follow (`previous`: what it showed before). */
 export type PagePatch = Omit<PatchMessage, "type" | "version">;
 
@@ -350,6 +365,9 @@ export class PreviewChannel {
   private openedRef: Pick<FocusRequest, "entry" | "locale" | "path"> | null = null;
   private outlined: OutlineSet | null = null;
   private isBrowsing = false;
+  private marked: PageMarks | null = null;
+  private marksJson: string | null = null;
+  private readonly hearers = new Set<(said: CommentsSaid) => void>();
 
   /** The origin of the preview route the frame loads (its site's), which messages go to and come from. */
   private frameOrigin: string | null;
@@ -409,6 +427,9 @@ export class PreviewChannel {
     if (this.openedRef !== null) this.opened(this.openedRef);
     if (this.last !== null) this.post(this.highlightMessage(this.last));
     if (this.outlined !== null) this.outline(this.outlined);
+    this.marksJson = null;
+    if (this.marked !== null) this.comments(this.marked);
+    this.say({ kind: "loaded" });
     // A new page while pointing: it is asked again (an overlay that doesn't point ends it).
     if (!this.isPointing) return false;
     return !this.point(true);
@@ -438,6 +459,31 @@ export class PreviewChannel {
     const was = this.isBrowsing;
     this.isBrowsing = on;
     if (this.has("browse") && (on || was)) this.post({ type: "aronia:browse", version: PROTOCOL_VERSION, on, ...(on && this.has("offer") ? { offer: true as const } : {}) });
+  }
+
+  /**
+   * The comments the page marks (`aronia:comments`): sent to an overlay that names `comments` when they change, and again
+   * after every load. Null: none, and nothing selected is asked about.
+   */
+  comments(marks: PageMarks | null): void {
+    const before = this.marked;
+    this.marked = marks;
+    if (!this.has("comments") || (marks === null && before === null)) return;
+    const message: CommentsMessage = { type: "aronia:comments", version: PROTOCOL_VERSION, ...(marks ?? { marks: [], chosen: null, select: false, messages: {} }) };
+    const json = JSON.stringify(message);
+    if (json === this.marksJson) return;
+    this.marksJson = json;
+    this.post(message);
+  }
+
+  /** Hears what the page says of comments; returns how to stop. */
+  hear(hearer: (said: CommentsSaid) => void): () => void {
+    this.hearers.add(hearer);
+    return () => void this.hearers.delete(hearer);
+  }
+
+  say(said: CommentsSaid): void {
+    for (const hearer of this.hearers) hearer(said);
   }
 
   /** Whether the admin asked the overlay to point and it hasn't picked a region yet. */

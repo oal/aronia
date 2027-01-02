@@ -685,7 +685,7 @@ public sealed partial class OperationExecutor(
             return null;
         }
         var row = await CheckConfirmTokenAsync(call, token, cancellationToken).ConfigureAwait(false);
-        return row.UsedAt is null ? null : Repeated(operation, row);
+        return row.UsedAt is null ? null : await RepeatedAsync(call, row, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Who runs an operation, with the rights read last: what everything about the call goes by.</summary>
@@ -745,7 +745,7 @@ public sealed partial class OperationExecutor(
             var row = await CheckConfirmTokenAsync(call, token, cancellationToken).ConfigureAwait(false);
             if (row.UsedAt is not null)
             {
-                return Repeated(operation, row);
+                return await RepeatedAsync(call, row, cancellationToken).ConfigureAwait(false);
             }
             call.Confirm = row;
         }
@@ -1063,9 +1063,15 @@ public sealed partial class OperationExecutor(
             await AgentPresence.RecordAsync(context, cancellationToken).ConfigureAwait(false);
 
             // What is kept to answer a retry (a confirm token's concurrent claim, an idempotency key's replay): a result
-            // carrying a secret meant to be shown once is kept without it. Nothing is kept of a call with neither.
+            // carrying a secret meant to be shown once is kept without it, and one with words that can be deleted without them.
+            // Nothing is kept of a call with neither.
             var resultJson = call.Confirm is null && options.IdempotencyKey is null ? null
-                : JsonSerializer.Serialize(result is IShownOnceResult once ? once.WithoutSecret() : result, catalog.ResultInfo(operation));
+                : JsonSerializer.Serialize(result switch
+                {
+                    IShownOnceResult once => once.WithoutSecret(),
+                    IReadAgainResult words => words.WithoutWords(),
+                    _ => result,
+                }, catalog.ResultInfo(operation));
             if (call.Confirm is { } confirm)
             {
                 if (call.ExternalClaimed)
@@ -1088,7 +1094,7 @@ public sealed partial class OperationExecutor(
                         var claimed = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
                         if (claimed?.UsedAt is not null)
                         {
-                            return Repeated(operation, claimed);
+                            return await RepeatedAsync(call, claimed, cancellationToken).ConfigureAwait(false);
                         }
                         throw Fail.Usage(UsageReason.BadConfirmToken, "The confirm token has expired.", "Run the dry run again and confirm with its new token.");
                     }
@@ -1153,9 +1159,7 @@ public sealed partial class OperationExecutor(
                 $"A call with the idempotency key '{key}' for '{call.Operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may already have acted outside Aronia.",
                 "If it is still running, retry with the same key when it is done. Otherwise it may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before trying again with a new key.");
         }
-        // A row an earlier version stored can still have the secret in it.
-        var result = Deserialize(call.Operation, resultJson);
-        return new OperationOutcome(result is IShownOnceResult once ? once.WithoutSecret() : result, false) { Replayed = true };
+        return new OperationOutcome(await StoredResultAsync(call, resultJson, cancellationToken).ConfigureAwait(false), false) { Replayed = true };
     }
 
     private static void ValidateKey(string key)
@@ -1214,11 +1218,32 @@ public sealed partial class OperationExecutor(
             $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).", hint);
     }
 
-    private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
+    /// <summary>What a stored result answers a retry with. The checks the call makes have been made.</summary>
+    private async Task<object?> StoredResultAsync(Call call, string json, CancellationToken cancellationToken)
     {
+        var result = Deserialize(call.Operation, json);
+        if (result is not IReadAgainResult words)
+        {
+            // A row an earlier version stored can still have the secret in it.
+            return result is IShownOnceResult once ? once.WithoutSecret() : result;
+        }
+        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+        var context = new OperationContext(call.Operation, call.Actor, false, clock, session, registry, changesetPolicy, services, confirmed: false, registry.View)
+        {
+            Policy = policy,
+            LimitPermissions = OperationContext.LimitPermissionsOf(call.Operation, call.Input),
+            Approvals = Approvals,
+            Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
+        };
+        return await words.ReadAgainAsync(call.Input, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<OperationOutcome> RepeatedAsync(Call call, ConfirmTokenRow row, CancellationToken cancellationToken)
+    {
+        var operation = call.Operation;
         if (row.ResultJson is { } first)
         {
-            return new OperationOutcome(Deserialize(operation, first), false) { Repeated = true };
+            return new OperationOutcome(await StoredResultAsync(call, first, cancellationToken).ConfigureAwait(false), false) { Repeated = true };
         }
         throw Fail.Conflict(ConflictReason.ConcurrentChange,
             $"A call with the confirm token for '{operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may already have acted outside Aronia.",
@@ -1286,7 +1311,7 @@ public sealed partial class OperationExecutor(
         }
         if (row.UsedAt is not null)
         {
-            return Repeated(call.Operation, row);
+            return await RepeatedAsync(call, row, cancellationToken).ConfigureAwait(false);
         }
         if (row.ExpiresAt <= clock.GetUtcNow())
         {

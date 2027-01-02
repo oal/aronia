@@ -59,6 +59,7 @@ public sealed class LiveRulesTests
         Assert.True(LiveRules.MayAsk(reader, "entry.draftSaved"));
         Assert.True(LiveRules.MayAsk(reader, "changeset.published"));
         Assert.True(LiveRules.MayAsk(reader, "draft.leaseTakenOver"));
+        Assert.True(LiveRules.MayAsk(reader, "comment.created"));
         Assert.True(LiveRules.MayAsk(reader, LiveEvents.Presence));
         Assert.True(LiveRules.MayAsk(reader, LiveEvents.Claim));
         Assert.False(LiveRules.MayAsk(reader, "users.created"));

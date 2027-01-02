@@ -1,6 +1,7 @@
 using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Comments;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -97,6 +98,7 @@ internal static class PublishFinalization
         var tags = tagged.SelectMany(p => p.CacheTags).Distinct().ToList();
         ctx.Emit(EventTypes.ChangesetPublished, null, changeset.Id, new ChangesetPublishedPayload(changeset.Title, hash, entries) { Kind = changeset.Kind, Owner = changeset.Owner },
             AroniaJson.Context.ChangesetPublishedPayload, tags);
+        await CommentRules.PublishedAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         return new Finalization(publications, published);
     }
 }

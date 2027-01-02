@@ -26,6 +26,8 @@ function framed() {
   const location = { hash: "#token=demo-shared", search: "?path=/en/journal/bergen", origin: ORIGIN };
   // No BroadcastChannel: the page keeps the article its markup holds.
   new Function("window", "document", "location", "BroadcastChannel", readFileSync(join(folder, "article.js"), "utf8"))(frameWindow, page, location, undefined);
+  // The overlay's comments, built beside the page, are there.
+  page.dispatchEvent(new CustomEvent("aronia-demo:comments"));
   const channel = new PreviewChannel(ORIGIN);
   channel.attach({ contentWindow: frameWindow } as unknown as HTMLIFrameElement);
   const field = (name: string) => page.querySelector<HTMLElement>(`[data-field="${name}"]`)!;
@@ -36,8 +38,8 @@ function framed() {
 describe("the demonstration's preview page", () => {
   it("says it is ready, naming no feature it doesn't have", () => {
     const { posted } = framed();
-    // Focus, highlight, compare's outlines and scrolling (M24), and browsing: a feature named here is one the admin relies on (PreviewChannel.has).
-    expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: ["compare", "browse"] }]);
+    // Focus, highlight, compare's outlines and scrolling (M24), browsing, and comments by the overlay's own code: a feature named here is one the admin relies on (PreviewChannel.has).
+    expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: ["compare", "browse", "comments"] }]);
   });
 
   it("outlines the changed fields the compare route names, dashed for before, and clears them", () => {

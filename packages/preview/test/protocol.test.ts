@@ -6,8 +6,10 @@ import {
   FINGERPRINT_LENGTH,
   MAX_ANCHORS,
   MAX_BLOCKS,
+  MAX_COMMENT_MARKS,
   PREVIEW_PROTOCOL_VERSION,
   readBrowse,
+  readComments,
   readFields,
   readHighlight,
   readOpened,
@@ -18,10 +20,13 @@ import {
   readScrollTo,
   type AdminMessage,
   type BrowseMessage,
+  type ChosenMessage,
+  type CommentsMessage,
   type EditMessage,
   type FieldsMessage,
   type FocusMessage,
   type HighlightMessage,
+  type MarksMessage,
   type OfferMessage,
   type OpenedMessage,
   type OutlineMessage,
@@ -32,6 +37,7 @@ import {
   type RegionMessage,
   type ScrollMessage,
   type ScrollToMessage,
+  type SelectionMessage,
 } from "../src/protocol.js";
 
 const version = PREVIEW_PROTOCOL_VERSION;
@@ -68,6 +74,18 @@ const outline: OutlineMessage = {
 };
 const scrollTo: ScrollToMessage = { type: "aronia:scrollTo", version, anchors: [anchor], ratio: 0.4, entry: "e1", path: "body", block };
 
+const comments: CommentsMessage = {
+  type: "aronia:comments",
+  version,
+  marks: [
+    { id: "c1", entry: "e1", locale: "en", path: "body", quote: "before the cruise ships", before: "early, ", after: ", and", tone: "open", label: "KN · 2", name: "Comment from Kari Nes" },
+    { id: "c2", entry: "e1", locale: null, path: null, tone: "fixed" },
+  ],
+  chosen: "c1",
+  select: true,
+  messages: { comment: "Comment", list: "Comments" },
+};
+
 const readers: Record<AdminMessage["type"], (data: unknown) => AdminMessage | null> = {
   "aronia:highlight": readHighlight,
   "aronia:fields": readFields,
@@ -77,8 +95,9 @@ const readers: Record<AdminMessage["type"], (data: unknown) => AdminMessage | nu
   "aronia:opened": readOpened,
   "aronia:outline": readOutline,
   "aronia:scrollTo": readScrollTo,
+  "aronia:comments": readComments,
 };
-const fromAdmin: AdminMessage[] = [highlight, fields, patch, point, browse, opened, outline, scrollTo];
+const fromAdmin: AdminMessage[] = [highlight, fields, patch, point, browse, opened, outline, scrollTo, comments];
 
 const ready: ReadyMessage = { type: "aronia:ready", version, path: "/news", features: ["stega", "patch"] };
 const focus: FocusMessage = { type: "aronia:focus", version, ...ref, rect, open: true, caret };
@@ -86,6 +105,8 @@ const edit: EditMessage = { type: "aronia:edit", version, ...ref, value: "Hello"
 const region: RegionMessage = { type: "aronia:region", version, ...ref, rect, ended: "away" };
 const scroll: ScrollMessage = { type: "aronia:scroll", version, anchors: [anchor], ratio: 0.4 };
 const offer: OfferMessage = { type: "aronia:offer", version, offer: { ...ref, rect, word: rect, caret } };
+const selection = { ...ref, quote: "Hello", before: "", after: " there", rect };
+const wholePage = { entry: null, locale: null, path: null, quote: null, before: "", after: "", rect };
 const pointEnded: PointMessage = { type: "aronia:point", version, on: false };
 const fromPage: [{ type: string }, PreviewMessage][] = [
   [ready, { kind: "ready", path: "/news", features: ["stega", "patch"] }],
@@ -96,6 +117,13 @@ const fromPage: [{ type: string }, PreviewMessage][] = [
   [pointEnded, { kind: "point", on: false }],
   [offer, { kind: "offer", offer: { ...ref, rect, word: rect, caret } }],
   [{ type: "aronia:offer", version, offer: null } as { type: string }, { kind: "offer", offer: null }],
+  [{ type: "aronia:selection", version, selection } satisfies SelectionMessage as { type: string }, { kind: "selection", selection, write: false }],
+  [{ type: "aronia:selection", version, selection: wholePage } satisfies SelectionMessage as { type: string }, { kind: "selection", selection: wholePage, write: false }],
+  [{ type: "aronia:selection", version, selection: null, write: true } satisfies SelectionMessage as { type: string }, { kind: "selection", selection: null, write: true }],
+  [{ type: "aronia:chosen", version, id: "c1", marker: true } satisfies ChosenMessage as { type: string }, { kind: "chosen", id: "c1", marker: true }],
+  [{ type: "aronia:chosen", version, id: null } satisfies ChosenMessage as { type: string }, { kind: "chosen", id: null, marker: false }],
+  [{ type: "aronia:marks", version, found: ["c1"], entries: ["e1"], chosen: { id: "c1", rect } } satisfies MarksMessage as { type: string }, { kind: "marks", found: ["c1"], entries: ["e1"], chosen: { id: "c1", rect } }],
+  [{ type: "aronia:marks", version, found: [], entries: [], chosen: null } satisfies MarksMessage as { type: string }, { kind: "marks", found: [], entries: [], chosen: null }],
 ];
 
 describe("the protocol module", () => {
@@ -204,6 +232,10 @@ describe("from the page to the admin", () => {
     [scroll, { anchors: [{ ...anchor, occurrence: 0.5 }] }],
     [scroll, { anchors: [{ ...anchor, offset: "0" }] }],
     [scroll, { anchors: [{ ...anchor, text: 1 }] }],
+    [{ type: "aronia:selection" }, { version, selection: { ...selection, rect: null } }],
+    [{ type: "aronia:selection" }, { version, selection: "Hello" }],
+    [{ type: "aronia:chosen" }, { version, id: "" }],
+    [{ type: "aronia:marks" }, { version, found: "c1" }],
   ])("refuses a malformed $type: %j", (message, wrong) => {
     expect(readPreviewMessage({ ...message, ...wrong })).toBeNull();
   });
@@ -220,6 +252,20 @@ describe("from the page to the admin", () => {
 });
 
 describe("the limits", () => {
+  it("leaves out a comment that can't be read and those past the limit, and cuts a quote that is too long", () => {
+    const marks = Array.from({ length: MAX_COMMENT_MARKS + 5 }, (_, i) => ({ id: `c${i}`, entry: "e1", locale: null, path: null, tone: "open" }));
+    expect(readComments({ ...comments, marks })?.marks).toHaveLength(MAX_COMMENT_MARKS);
+    expect([0.5, 1, 0, -1, 2, Number.NaN, "1"].map((scale) => readComments({ ...comments, scale })?.scale)).toEqual([0.5, 1, undefined, undefined, undefined, undefined, undefined]);
+    expect(readComments({ ...comments, marks: [{ id: "" }, null, { id: "c", entry: "e", tone: "loud" }, marks[0]] })?.marks).toEqual([marks[0]]);
+    const read = readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, quote: "x".repeat(600), before: "y".repeat(99) } });
+    expect(read).toMatchObject({ selection: { quote: "x".repeat(500), before: "y".repeat(32) } });
+    // What is beside the quote is what is nearest to it, in whole characters, whatever an overlay sent.
+    const cut = readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, quote: `${"x".repeat(499)}😀`, before: `\ude00${"y".repeat(20)}😀${"z".repeat(31)}`, after: `${"z".repeat(31)}😀` } });
+    expect(cut).toMatchObject({ selection: { quote: "x".repeat(499), before: "z".repeat(31), after: "z".repeat(31) } });
+    // A quote without an address says nothing of whose words they are.
+    expect(readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, path: "" } })).toMatchObject({ selection: wholePage });
+  });
+
   const many = Array.from({ length: 100 }, (_, i) => ({ ...anchor, occurrence: i }));
   const long = "x".repeat(FINGERPRINT_LENGTH + 1);
 
