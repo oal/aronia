@@ -2355,7 +2355,7 @@ export interface CommentsCreateResult {
   createdAt: string;
   state: "open" | "resolved";
   mayDelete: boolean;
-  textChanged?: boolean;
+  textChanged?: boolean | null;
   fixedIn?: {
     changeset: string | null;
     title: string | null;
@@ -2449,7 +2449,7 @@ export interface CommentsListResult {
     createdAt: string;
     state: "open" | "resolved";
     mayDelete: boolean;
-    textChanged?: boolean;
+    textChanged?: boolean | null;
     fixedIn?: {
       changeset: string | null;
       title: string | null;
@@ -2529,7 +2529,7 @@ export interface CommentsMarkFixedResult {
   createdAt: string;
   state: "open" | "resolved";
   mayDelete: boolean;
-  textChanged?: boolean;
+  textChanged?: boolean | null;
   fixedIn?: {
     changeset: string | null;
     title: string | null;
@@ -2604,7 +2604,7 @@ export interface CommentsReopenResult {
   createdAt: string;
   state: "open" | "resolved";
   mayDelete: boolean;
-  textChanged?: boolean;
+  textChanged?: boolean | null;
   fixedIn?: {
     changeset: string | null;
     title: string | null;
@@ -2680,7 +2680,7 @@ export interface CommentsReplyResult {
   createdAt: string;
   state: "open" | "resolved";
   mayDelete: boolean;
-  textChanged?: boolean;
+  textChanged?: boolean | null;
   fixedIn?: {
     changeset: string | null;
     title: string | null;
@@ -2755,7 +2755,7 @@ export interface CommentsResolveResult {
   createdAt: string;
   state: "open" | "resolved";
   mayDelete: boolean;
-  textChanged?: boolean;
+  textChanged?: boolean | null;
   fixedIn?: {
     changeset: string | null;
     title: string | null;
@@ -10208,7 +10208,7 @@ export interface AuthoringOperations {
   "comments.create": { input: CommentsCreateInput; result: CommentsCreateResult };
   /** Delete a comment with its replies, or one reply of it. Its writer may, and whoever holds users.manage. Nothing of the text is kept. */
   "comments.delete": { input: CommentsDeleteInput; result: CommentsDeleteResult };
-  /** Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named. */
+  /** Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A page ends early, with next, once it has read or answers with 4,000,000 characters. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named. */
   "comments.list": { input: CommentsListInput; result: CommentsListResult };
   /** Mark an open comment as fixed in a changeset that takes edits, with an optional reply. Publishing the changeset resolves it, and abandoning the changeset takes the mark away. Another changeset replaces the one it had. The changeset's own content, approval and authors stay as they are. */
   "comments.markFixed": { input: CommentsMarkFixedInput; result: CommentsMarkFixedResult };
