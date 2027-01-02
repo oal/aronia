@@ -338,6 +338,8 @@ sent before, so packages and admins of different versions work together.
 | `aronia:point` | both | choose one region without following links or editing |
 | `aronia:opened` | admin | which field is open over the page |
 | `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show, when comparing |
+| `aronia:comments` | admin | the [comments](15-comments.md#in-the-admin) to mark, and the open one |
+| `aronia:marks`, `aronia:chosen`, `aronia:selection` | page | which comments it shows and where, the one pressed, and what the person selected |
 
 - **The overlay trusts one origin**: the link's admin origin, and only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer. The admin accepts messages only from its frame's window and origin.
 - **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus. [Edits](#editing-on-the-page) have the same rule for their start and input.
@@ -353,10 +355,10 @@ sent before, so packages and admins of different versions work together.
 
 ## Visual editing
 
-- **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). An index would break on reordering. A shared component's fields are addressed in its own entry.
+- **An address is `entryId:locale:path`**, with components by key (`sections[k:7Hq2].headline`). A shared component's fields are addressed in its own entry.
 - `editable()` writes the address as `data-aronia`, in preview only.
 - **Outside the admin's pane** the overlay offers to copy `aronia get <id> --locale <locale> --path <path>`. It copies only an address in the form the CMS writes, since the command is pasted into a terminal.
-- The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`), such as a region being edited and hidden hints. Custom properties set the look of regions.
+- The overlay's styles are in a cascade layer, so the site's own rules win, except over the few that must hold (`!important`), such as a region being edited and hidden hints.
 
 ### Component views
 
@@ -364,8 +366,6 @@ A list picks the view for each component and tells it where its fields are edite
 
 - **A view never builds an address.** `edit("headline")` knows whether the component is in a list, alone, in rich text or shared.
 - **Every type the field allows needs a view**, or it is a type error. `null` leaves one out on purpose. A type that the site doesn't know yet is left out and logged once, and the page never fails.
-- `edit` is a prop because Astro has no context. It is a function, so an island that hydrates gets what `edit("image")` returns.
-- A list's extra `props` can't replace the view's own three.
 
 ### Stega
 

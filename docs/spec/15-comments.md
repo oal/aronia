@@ -85,4 +85,6 @@ somebody who may read them. With a [webhook](10-platform.md#webhooks) on `commen
 - A comment that waits for a changeset says which, with the changeset's teal. One whose text has changed shows the old quote.
 - **The marks never touch the site's page**: its elements stay as they are, so hydration does too. The page reports a selection only after the person's own act in the frame,
   and only text whose address the page carries gets a quote. Anywhere else the comment is about the entry.
-- Without a page (an author, a menu, an overlay from before comments) the thread opens from the list and the entry's form.
+- Without a page (an author, a menu, an overlay from before comments) the thread opens from the list, and says which words it is about.
+- **The keys** Ctrl+Alt+M (⌘⌥M on a Mac) comment on what is selected, or on the whole page. A double-click offers **Comment** beside **Edit this**.
+- What is typed is kept when a thread closes, until it is sent or canceled.
