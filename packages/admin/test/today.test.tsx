@@ -666,6 +666,67 @@ describe("/admin", () => {
     expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(1);
   });
 
+  /** A host whose live stream tells of the new entry once `tell` is called. */
+  function tellingHost(base: Handler): { host: Handler; tell: () => Promise<void> } {
+    let release: () => void = () => undefined;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const made = { id: 5, type: "entry.created", entry: WELCOME_MADE, locale: "en", changeset: null, fields: [], actor: null, at: "2026-12-01T10:00:00Z" };
+    return {
+      host: (call) =>
+        url(call).pathname === `${BASE}/live`
+          ? { status: 200, events: [{ event: "ready", id: "1", data: { changed: false } }, { wait }, { event: "change", data: made }, { wait: new Promise(() => undefined) }] }
+          : base(call),
+      // Hints are collected for 300 ms before content is read again.
+      tell: () =>
+        act(async () => {
+          release();
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }),
+    };
+  }
+
+  it("opens what was made though the live stream tells of it before it is read", async () => {
+    let answer: () => void = () => undefined;
+    const read = new Promise<Answer>((resolve) => {
+      answer = () => resolve({ status: 200, body: welcomeEntry() });
+    });
+    const events: string[] = [];
+    const base = welcomeHost({ events });
+    const live = tellingHost((call) => (call.method === "GET" && url(call).pathname === `${BASE}/entries/${WELCOME_MADE}` ? read : base(call)));
+    const view = renderAt("/admin/", fakeHost(live.host));
+    const step = await beginWelcomeCreate();
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(events).toContain("create"));
+    await live.tell();
+    expect(events).toContain("tree:2");
+    expect(screen.queryByTestId("new-entry-dialog")).not.toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/entries/${WELCOME_MADE}`));
+  });
+
+  it("keeps a failed read's error though the live stream tells of the entry, also once the site has a page", async () => {
+    let listed = false;
+    const base = welcomeHost({ onRead: () => problem(500, "internal", "internal", "The entry couldn't be read.", "Try again.") });
+    const page = { id: WELCOME_MADE, type: "landingPage", title: "First", locale: "en", status: "unpublished", hasChildren: false };
+    let trees = 0;
+    const live = tellingHost((call) => {
+      if (url(call).pathname !== `${BASE}/sites/main/tree` || !listed) return base(call);
+      trees++;
+      return { status: 200, body: { site: "main", changeset: null, items: [page], next: null } };
+    });
+    const view = renderAt("/admin/", fakeHost(live.host));
+    const step = await beginWelcomeCreate();
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await screen.findByText(/couldn't be read\./);
+    listed = true;
+    await live.tell();
+    expect(trees).toBeGreaterThan(0);
+    expect(screen.queryByText(/couldn't be read\./)).not.toBeNull();
+    expect(view.router.state.location.pathname).toBe("/");
+  });
+
   it("doesn't call a site empty for someone who may not read its pages", async () => {
     const base = libraryHost();
     const access = accessOf({ operations: ["access.mine", "schema.get", "sites.list", "changesets.list"] });

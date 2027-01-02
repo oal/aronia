@@ -365,11 +365,7 @@ export function CreateStep({
   useEffect(() => {
     if (error === null) return;
     const active = document.activeElement;
-    const lostFocus =
-      active === null ||
-      active === document.body ||
-      (active instanceof HTMLElement && (active.hasAttribute("disabled") || active.closest("fieldset")?.hasAttribute("disabled") === true));
-    if (lostFocus) submitButton.current?.focus();
+    if (active === null || active === document.body || active.matches(":disabled, :disabled *")) submitButton.current?.focus();
   }, [error]);
   if (!type || !target?.offered) return <p className="muted">{t("picker.create.noTypes")}</p>;
   const needsParent = type.tree && parent === null;

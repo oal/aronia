@@ -2,7 +2,7 @@
 // open, a plain welcome says how to begin.
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { mayRun, useAccessIn, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
@@ -29,6 +29,8 @@ export function Start() {
   const access = useAccessIn(changeset);
   const { model, error } = useContentModel();
   const locale = useSiteLocale();
+  // The welcome's New dialog is open: what the live stream reads again never takes the page, and the dialog with it, away.
+  const [making, setMaking] = useState(false);
   useDocumentTitle(t("start.title"));
   const known = ready && !checking && model !== null && site !== null && !access.isPending;
   const reads = known && hasTree(model) && mayRun(access.data, "sites.tree");
@@ -39,7 +41,7 @@ export function Start() {
     gcTime: 0,
     queryFn: () => api.call("sites.tree", { site: site!, depth: 0, limit: 1, ...(changeset ? { changeset } : {}), ...(locale ? { locale } : {}) }),
   });
-  const first = top.isFetching || !mayRead(access.data, site) ? undefined : top.data?.items[0];
+  const first = making || top.isFetching || !mayRead(access.data, site) ? undefined : top.data?.items[0];
   // Someone who can't change that page begins where their own work is, if that is one place.
   const own = first === undefined || writes(rightsFor(access.data, site, first.type, first.rights)) ? null : ownPlace(access.data, site!, startTypes(model!, site!));
   useEffect(() => {
@@ -48,12 +50,12 @@ export function Start() {
     else if (first) void navigate({ to: "/entries/$id", params: { id: first.id }, search: { ...(first.locale ? { locale: first.locale } : {}), ...(changeset ? { changeset } : {}) }, replace: true });
   }, [first, own === null, changeset, navigate]);
   if (error) return <Welcome model={null} site={null} problem={error} empty={false} />;
-  if (!known ? access.error === null || access.isPending : reads && (top.isFetching || first !== undefined)) return <Loading label={t("common.loading")} />;
-  return <Welcome model={model} site={site} problem={top.error} empty={top.data?.items.length === 0} />;
+  if (!known ? access.error === null || access.isPending : !making && reads && (top.isFetching || first !== undefined)) return <Loading label={t("common.loading")} />;
+  return <Welcome model={model} site={site} problem={top.error} empty={making || top.data?.items.length === 0} onMaking={setMaking} />;
 }
 
 /** `empty`: the site has no pages at all, rather than none for this person. */
-export function Welcome({ model, site, problem, empty }: { model: FormModel | null; site: string | null; problem: unknown; empty: boolean }) {
+export function Welcome({ model, site, problem, empty, onMaking }: { model: FormModel | null; site: string | null; problem: unknown; empty: boolean; onMaking?: (making: boolean) => void }) {
   const { t, lang } = useI18n();
   const { sites } = useSite();
   const info = useSessionInfo();
@@ -64,7 +66,7 @@ export function Welcome({ model, site, problem, empty }: { model: FormModel | nu
       {problem ? (
         <ProblemNotice error={problem} />
       ) : model !== null && site !== null && empty ? (
-        <FirstPage model={model} site={site} label={siteLabelOf(sites, site, lang)} />
+        <FirstPage model={model} site={site} label={siteLabelOf(sites, site, lang)} onMaking={onMaking} />
       ) : (
         <p>{t("start.pick")}</p>
       )}
@@ -72,14 +74,14 @@ export function Welcome({ model, site, problem, empty }: { model: FormModel | nu
   );
 }
 
-function FirstPage({ model, site, label }: { model: FormModel; site: string; label: string }) {
+function FirstPage({ model, site, label, onMaking }: { model: FormModel; site: string; label: string; onMaking?: ((making: boolean) => void) | undefined }) {
   const { t } = useI18n();
   const mayBegin = useNewPage(model, site, () => undefined).open !== null;
   if (!mayBegin) return <p>{t("start.none", { site: label })}</p>;
   return (
     <>
       <p>{t("start.first", { site: label })}</p>
-      <NewPage model={model} site={site} variant="primary" testId="welcome-new-page" onPick={() => undefined} />
+      <NewPage model={model} site={site} variant="primary" testId="welcome-new-page" onPick={() => undefined} {...(onMaking ? { onOpenChange: onMaking } : {})} />
     </>
   );
 }

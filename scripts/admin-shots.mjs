@@ -384,6 +384,10 @@ async function axeCheck(page, label, { strict = false, frames = false } = {}) {
   for (const target of frames ? page.frames() : [page]) {
     const results = await target.evaluate(async (source) => {
       if (!window.axe) (0, eval)(source);
+      // React Aria keeps a pending button's announcement for 7 seconds, also after the button is gone. Leave out only those
+      // whose button is gone.
+      for (const said of document.querySelectorAll('[data-live-announcer] [role="img"][aria-labelledby]'))
+        if (!said.getAttribute("aria-labelledby").split(" ").some((id) => document.getElementById(id))) said.remove();
       const run = await window.axe.run(document, { iframes: false, resultTypes: ["violations"], rules: { "target-size": { enabled: true } } });
       return run.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
     }, axeSource());
@@ -11062,6 +11066,7 @@ export default defineExtension({ section: { component: CreateDialogs } });
   const entryPending = await entrySubmit.evaluate((el) => ({ disabled: el.disabled, focused: document.activeElement === el }));
   if (entryPending.disabled) fail("the New entry dialog disabled Create while creating");
   if (!entryPending.focused) fail(`the New entry dialog lost the focus from Create while creating: ${JSON.stringify(entryPending)}`);
+  await shoot(creating.page, "create-pending-en-light");
   releasePosts();
   await entryDialog.getByRole("alert").waitFor({ timeout: 15_000 }).catch(async () => fail(`the refused entry showed no error: ${await entryDialog.innerText().catch(() => "")}`));
   if ((await entryDialog.getByRole("alert").innerText()).trim().length === 0) fail("the refused entry showed an empty error");
