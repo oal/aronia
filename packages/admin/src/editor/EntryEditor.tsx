@@ -1526,7 +1526,8 @@ function Editor({
   const wasIn = useRef<EditorMode | null>(null);
   useEffect(() => {
     if (ownStage === null) return;
-    if (wasIn.current === "browse" && mode === "edit") see("edit");
+    // (Browse going away because no page shows the entry any more is nobody's press.)
+    if (wasIn.current === "browse" && mode === "edit" && modes.includes("browse")) see("edit");
     wasIn.current = mode;
   }, [mode, ownStage]);
   const tipWords =
