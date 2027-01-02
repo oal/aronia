@@ -11915,12 +11915,15 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
 
   // A session that ends while somebody writes: they sign in again, and find what they wrote.
   await a.page.getByTestId("comment-reply").fill("It does, since Monday");
-  const ended = (route) => route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
-  for (const url of ["**/auth/session/token", "**/api/authoring/v1/comments/*/replies"]) await a.page.route(url, ended);
-  const signIn = a.page.waitForURL(/\/auth\/(sign-?in|login)/, { timeout: 15_000 }).catch(() => fail(`an ended session didn't lead to the sign-in page, but to ${a.page.url()}`));
+  const replies = "**/api/authoring/v1/comments/*/replies";
+  const cookies = await a.context.cookies();
+  await a.context.clearCookies();
+  await a.page.route(replies, (route) => route.fulfill({ status: 401, contentType: "application/json", body: "{}" }));
+  const signIn = a.page.waitForURL(/\/oauth\/signin/, { timeout: 15_000 }).catch(() => fail(`an ended session didn't lead to the sign-in page, but to ${a.page.url()}`));
   await a.page.getByTestId("comment-reply-send").click();
   await signIn;
-  for (const url of ["**/auth/session/token", "**/api/authoring/v1/comments/*/replies"]) await a.page.unroute(url, ended);
+  await a.page.unroute(replies);
+  await a.context.addCookies(cookies);
   await a.page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
   await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page didn't load after signing in"));
   await a.page.getByTestId("comments-button").click();
