@@ -278,6 +278,7 @@ export function CreateStep({
   const [pickedSite, setPickedSite] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const submitButton = useRef<HTMLButtonElement | null>(null);
   /** The entry made, once entries.create answered (a failed read after it doesn't make another). */
   const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef; changeset: string | null; missingLanguages: readonly string[] } | null>(null);
   const attempt = useRef<{ key: string; input: string } | null>(null);
@@ -359,6 +360,17 @@ export function CreateStep({
   useEffect(() => {
     setParent(beginWith.current);
   }, [typeKey, entrySite]);
+  // Enter in a field that is disabled once the entry exists drops the focus to the body. When the error shows and the
+  // focus is gone, give it to Create, so the error is where the person is and Escape still closes the dialog.
+  useEffect(() => {
+    if (error === null) return;
+    const active = document.activeElement;
+    const lostFocus =
+      active === null ||
+      active === document.body ||
+      (active instanceof HTMLElement && (active.hasAttribute("disabled") || active.closest("fieldset")?.hasAttribute("disabled") === true));
+    if (lostFocus) submitButton.current?.focus();
+  }, [error]);
   if (!type || !target?.offered) return <p className="muted">{t("picker.create.noTypes")}</p>;
   const needsParent = type.tree && parent === null;
   const locked = made !== null;
@@ -494,7 +506,7 @@ export function CreateStep({
       {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
       <div className="dialog-actions">
         {locked ? null : <Button onPress={onBack} isDisabled={busy}>{t("picker.create.back")}</Button>}
-        <Button type="submit" variant="primary" isDisabled={!locked && (needsParent || slugInvalid || needsLanguage)}>
+        <Button ref={submitButton} type="submit" variant="primary" isPending={busy} isDisabled={!locked && (needsParent || slugInvalid || needsLanguage)}>
           {locked ? t("picker.create.openMade") : t("picker.create.confirm")}
         </Button>
       </div>

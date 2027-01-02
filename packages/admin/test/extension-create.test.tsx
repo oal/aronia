@@ -54,7 +54,8 @@ let hooks: Hooks = { article: null, pages: null, many: null, landing: null, iner
 let renders: Hooks[] = [];
 let outcomes: Outcome[] = [];
 let customTypes: readonly string[] = ["article"];
-let opensOnNewPath = false;
+let opensOnNewPath: false | "entry" | "redirect" = false;
+let opensOnMount: false | "entry" | "redirect" = false;
 
 function open(name: string, run: (() => Promise<MadeEntry | null>) | null): void {
   if (run === null) {
@@ -93,10 +94,25 @@ function CreateSection({ path }: SectionProps): ReactNode {
   hooks = { article, pages, many, landing, inert, custom, redirect };
   renders.push(hooks);
   useEffect(() => {
-    if (!opensOnNewPath || openedOnNewPath.current || path[0] !== "other" || pages === null) return;
-    openedOnNewPath.current = true;
-    open("from-other", () => pages({ heading: "New page on the other path", title: "Opening hours" }));
-  }, [path, pages]);
+    if (opensOnMount === false || openedOnNewPath.current) return;
+    if (opensOnMount === "entry" && landing !== null) {
+      openedOnNewPath.current = true;
+      open("from-mount", () => landing({ heading: "New page on mount", title: "Opening hours" }));
+    } else if (opensOnMount === "redirect" && redirect !== null) {
+      openedOnNewPath.current = true;
+      open("from-mount", () => redirect({ path: "/after", locale: "en", suggestion: { id: ids.hours, type: "landingPage", title: "Opening hours" } }));
+    }
+  }, [landing, redirect]);
+  useEffect(() => {
+    if (opensOnNewPath === false || openedOnNewPath.current || path[0] !== "other") return;
+    if (opensOnNewPath === "entry" && landing !== null) {
+      openedOnNewPath.current = true;
+      open("from-other", () => landing({ heading: "New page on the other path", title: "Opening hours" }));
+    } else if (opensOnNewPath === "redirect" && redirect !== null) {
+      openedOnNewPath.current = true;
+      open("from-other", () => redirect({ path: "/after", locale: "en", suggestion: { id: ids.gardenTalk, type: "eventPage", title: "Garden talk in April" } }));
+    }
+  }, [path, landing, redirect]);
   return (
     <div>
       <h1>Make something</h1>
@@ -259,6 +275,7 @@ beforeEach(() => {
   outcomes = [];
   customTypes = ["article"];
   opensOnNewPath = false;
+  opensOnMount = false;
 });
 
 afterEach(() => {
@@ -506,7 +523,31 @@ describe("closing and keeping open", () => {
     expect(router.state.location.pathname).toBe("/made");
   });
 
-  it("gives the entry made when a language couldn't be added, and doesn't navigate", async () => {
+  it("puts the focus on Open when Enter in the title is followed by a failed read, and then Escape closes it", async () => {
+    const entry = madeEntry("article", "en");
+    show(
+      serve({
+        onCreate: () => ({ status: 201, body: { entry } }),
+        onRead: () => problem(500, "internal", "internal", "The entry couldn't be read.", "Try again."),
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Make something" });
+    await waitFor(() => expect(readOffered().article).toBe(true));
+    fireEvent.click(screen.getByTestId("open-article"));
+    const dialog = await screen.findByRole("dialog", { name: "New article for the library" });
+    const title = within(dialog).getByRole("textbox", { name: "Title" });
+    title.focus();
+    expect(document.activeElement).toBe(title);
+    fireEvent.submit(title.closest("form")!);
+    expect(await within(dialog).findByText(/The entry couldn't be read\./)).toBeTruthy();
+    const submit = within(dialog).getByRole("button", { name: "Open" });
+    expect(document.activeElement).toBe(submit);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(await settled("article")).toMatchObject({ value: { id: MADE_ID, type: "article", locale: "en", changeset: null } });
+    await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+  });
+
+  it("gives the entry made when a language couldn't be added, keeps the notice without refreshing until closed, and doesn't navigate", async () => {
     const entry = madeEntry("tag", "en");
     customTypes = ["tag"];
     const types = (manifest as { types: Json[] }).types.map((type) =>
@@ -517,7 +558,7 @@ describe("closing and keeping open", () => {
           }
         : type,
     );
-    const { router } = show(
+    const { router, queries } = show(
       serve({
         manifestOf: { ...(manifest as { [key: string]: Json }), types: [...types, redirectTypeDef] },
         onCreate: () => ({ status: 201, body: { entry } }),
@@ -530,14 +571,18 @@ describe("closing and keeping open", () => {
     );
     await screen.findByRole("heading", { level: 1, name: "Make something" });
     await waitFor(() => expect(readOffered().custom).toBe(true));
+    await waitFor(() => expect(queries.getQueryData(["content", "change-count"])).toBeTypeOf("number"));
+    const before = queries.getQueryData<number>(["content", "change-count"])!;
     await start("custom", { heading: "New tag for the library", title: "Reading list", locale: "en" });
     const dialog = await screen.findByRole("dialog", { name: "New tag for the library" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Norwegian Bokmål" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     expect((await within(dialog).findByTestId("create-missing-languages")).textContent).toContain("Norwegian Bokmål");
     expect(outcome("custom")?.settled).toBe(false);
+    expect(queries.getQueryData<number>(["content", "change-count"])).toBe(before);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(await settled("custom")).toMatchObject({ value: { id: MADE_ID, type: "tag", locale: "en", changeset: null } });
+    await waitFor(() => expect(queries.getQueryData<number>(["content", "change-count"])).toBe(before + 1));
     await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
     expect(router.state.location.pathname).toBe("/made");
   });
@@ -560,8 +605,9 @@ describe("closing and keeping open", () => {
     const dialog = await screen.findByRole("dialog", { name: "New article for the library" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Back" }).hasAttribute("disabled")).toBe(true));
-    // A second press or Enter while creating sends no second create.
+    // A second press or Enter while creating sends no second create. Create shows it is working and stays enabled.
     expect(within(dialog).getByRole("button", { name: "Create" }).hasAttribute("disabled")).toBe(false);
+    expect(within(dialog).getByRole("button", { name: "Create" }).querySelector(".spinner")).not.toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     fireEvent.submit(within(dialog).getByTestId("create-step"));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -708,16 +754,57 @@ describe("closing and keeping open", () => {
   });
 
   it("opens a dialog made in an effect by a new path's page, as it mounts", async () => {
-    opensOnNewPath = true;
+    opensOnNewPath = "entry";
     show(serve(answers(madeEntry("landingPage", "en"))));
     await screen.findByRole("heading", { level: 1, name: "Make something" });
-    await waitFor(() => expect(readOffered().pages).toBe(true));
+    await waitFor(() => expect(readOffered().landing).toBe(true));
     fireEvent.click(screen.getByTestId("go-other"));
     const dialog = await screen.findByRole("dialog", { name: "New page on the other path" });
     expect(screen.getByTestId("new-entry-dialog")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
     expect(await settled("from-other")).toMatchObject({ value: null });
     await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+  });
+
+  it.each(["entry", "redirect"] as const)("gives a dialog a new path opens in an effect its own state, not the last dialog's: %s", async (kind) => {
+    opensOnNewPath = kind;
+    const made = kind === "entry" ? madeEntry("landingPage", "en") : madeEntry("redirect", null);
+    show(serve(answers(made)));
+    await screen.findByRole("heading", { level: 1, name: "Make something" });
+    await waitFor(() => expect(kind === "entry" ? readOffered().landing : readOffered().redirect).toBe(true));
+    if (kind === "entry") {
+      await start("landing", { heading: "Old page", title: "Old title", locale: "en" });
+      const dialog = await screen.findByRole("dialog", { name: "Old page" });
+      expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe("Old title");
+      fireEvent.click(screen.getByTestId("go-other"));
+      const next = await screen.findByRole("dialog", { name: "New page on the other path" });
+      expect(within(next).getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe("Opening hours");
+      expect(within(next).queryByDisplayValue("Old title")).toBeNull();
+      fireEvent.click(within(next).getByRole("button", { name: "Back" }));
+    } else {
+      await start("redirect", { path: "/before", locale: "en", suggestion: { id: ids.hours, type: "landingPage", title: "Opening hours" } });
+      const dialog = await screen.findByTestId("redirect-dialog");
+      expect(within(dialog).getByTestId("redirect-from").textContent).toBe("/before");
+      expect(within(dialog).getByTestId("redirect-to").textContent).toContain("Opening hours");
+      fireEvent.click(screen.getByTestId("go-other"));
+      await waitFor(() => expect(within(screen.getByTestId("redirect-dialog")).getByTestId("redirect-from").textContent).toBe("/after"));
+      const next = screen.getByTestId("redirect-dialog");
+      expect(within(next).getByTestId("redirect-to").textContent).toContain("Garden talk in April");
+      expect(within(next).queryByText("Opening hours")).toBeNull();
+      fireEvent.click(within(next).getByRole("button", { name: "Cancel" }));
+    }
+    expect(await settled("from-other")).toMatchObject({ value: null });
+    await waitFor(() => expect(screen.queryByTestId(kind === "entry" ? "new-entry-dialog" : "redirect-dialog")).toBeNull());
+  });
+
+  it.each(["entry", "redirect"] as const)("lets a dialog opened in an effect on mount be closed under StrictMode: %s", async (kind) => {
+    opensOnMount = kind;
+    const made = kind === "entry" ? madeEntry("landingPage", "en") : madeEntry("redirect", null);
+    show(serve(answers(made)), { strict: true });
+    const dialog = await screen.findByTestId(kind === "entry" ? "new-entry-dialog" : "redirect-dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: kind === "entry" ? "Back" : "Cancel" }));
+    expect(await settled("from-mount")).toMatchObject({ value: null });
+    await waitFor(() => expect(screen.queryByTestId(kind === "entry" ? "new-entry-dialog" : "redirect-dialog")).toBeNull());
   });
 
   it.each(["entry", "redirect"] as const)("opens what was made under StrictMode: %s", async (kind) => {
@@ -733,7 +820,7 @@ describe("closing and keeping open", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/entries/${MADE_ID}`));
   });
 
-  it("refreshes content as soon as the entry is made, even when reading it fails", async () => {
+  it("keeps the error open without refreshing, then refreshes content once when it closes", async () => {
     const entry = madeEntry("article", "en");
     const { queries } = show(
       serve({
@@ -749,9 +836,46 @@ describe("closing and keeping open", () => {
     const dialog = await screen.findByRole("dialog", { name: "New article for the library" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     expect(await within(dialog).findByText(/The entry couldn't be read\./)).toBeTruthy();
-    await waitFor(() => expect(queries.getQueryData<number>(["content", "change-count"])).toBeGreaterThan(before));
+    expect(screen.getByTestId("new-entry-dialog")).toBeTruthy();
+    expect(queries.getQueryData<number>(["content", "change-count"])).toBe(before);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(await settled("article")).toMatchObject({ value: { id: MADE_ID, type: "article", locale: "en", changeset: null } });
+    await waitFor(() => expect(queries.getQueryData<number>(["content", "change-count"])).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+  });
+
+  it("refreshes content once when it goes away during a create and the entry is made later", async () => {
+    const entry = madeEntry("article", "en");
+    let release: () => void = () => undefined;
+    const held = new Promise<Answer>((resolve) => {
+      release = () => resolve({ status: 201, body: { entry } });
+    });
+    const { queries } = show(
+      serve({
+        onCreate: () => held,
+        onRead: () => ({ status: 200, body: entry }),
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Make something" });
+    await waitFor(() => expect(readOffered().article).toBe(true));
+    await waitFor(() => expect(queries.getQueryData(["content", "change-count"])).toBeTypeOf("number"));
+    const before = queries.getQueryData<number>(["content", "change-count"])!;
+    const invalidate = vi.spyOn(queries, "invalidateQueries");
+    fireEvent.click(screen.getByTestId("open-article"));
+    const dialog = await screen.findByRole("dialog", { name: "New article for the library" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Back" }).hasAttribute("disabled")).toBe(true));
+    fireEvent.click(screen.getByTestId("go-other"));
+    await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(0);
+    await act(async () => release());
+    expect(await settled("article")).toMatchObject({ value: { id: MADE_ID, type: "article", locale: "en", changeset: null } });
+    await waitFor(() => expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(1));
+    await waitFor(() => expect(queries.getQueryData<number>(["content", "change-count"])).toBe(before + 1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(1);
   });
 });
 

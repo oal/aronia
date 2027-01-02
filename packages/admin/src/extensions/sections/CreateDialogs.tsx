@@ -56,11 +56,12 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
   const lastPath = useRef(pathKey);
   const currentPath = useRef(pathKey);
   currentPath.current = pathKey;
-  const [request, setRequest] = useState<CreateRequest | null>(null);
+  const [request, setRequest] = useState<{ key: number; value: CreateRequest } | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const pending = useRef<Pending | null>(null);
   const mounted = useRef(true);
   const stopFocus = useRef<(() => void) | null>(null);
+  const nextKey = useRef(0);
 
   const finish = useCallback(() => {
     const now = pending.current;
@@ -96,7 +97,8 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
         return;
       }
       pending.current = { made: null, busy: false, closed: false, path: currentPath.current, resolve };
-      setRequest(next);
+      // Each request gets its own key, so a new dialog never keeps the previous one's state.
+      setRequest({ key: ++nextKey.current, value: next });
       setIsOpen(true);
     });
   }, []);
@@ -123,18 +125,23 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
     if (pending.current !== null && pending.current.path !== pathKey) close();
   }, [pathKey, close]);
 
-  // Leaving the section, or failing, ends the pending request once a running create has ended.
+  // Leaving the section, or failing, ends the pending request once a running create has ended. StrictMode runs
+  // this cleanup right after the first setup and then sets the effect up again: a dialog the section opened in
+  // its own effect is not ended then, only when the cleanup stays.
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      stopFocus.current?.();
-      stopFocus.current = null;
-      const now = pending.current;
-      if (now !== null && !now.closed) {
-        now.closed = true;
-        if (!now.busy) finish();
-      }
+      queueMicrotask(() => {
+        if (mounted.current) return;
+        stopFocus.current?.();
+        stopFocus.current = null;
+        const now = pending.current;
+        if (now !== null && !now.closed) {
+          now.closed = true;
+          if (!now.busy) finish();
+        }
+      });
     };
   }, [finish]);
 
@@ -142,25 +149,27 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
   return (
     <CreateDialogsContext.Provider value={api}>
       {children}
-      {request?.kind === "entry" ? (
+      {request?.value.kind === "entry" ? (
         <NewEntryDialog
+          key={request.key}
           isOpen={isOpen}
           onClose={close}
-          types={request.types}
-          scope={{ model: request.model, site: request.site, changeset: request.changeset, locale: request.locale }}
-          heading={request.values.heading}
-          title={request.values.title}
+          types={request.value.types}
+          scope={{ model: request.value.model, site: request.value.site, changeset: request.value.changeset, locale: request.value.locale }}
+          heading={request.value.values.heading}
+          title={request.value.values.title}
           onMade={onMade}
           onBusyChange={onBusy}
         />
       ) : null}
-      {request?.kind === "redirect" ? (
+      {request?.value.kind === "redirect" ? (
         <LazyRedirectDialog
+          key={request.key}
           isOpen={isOpen}
           onClose={close}
-          model={request.model}
-          site={request.site}
-          address={request.values}
+          model={request.value.model}
+          site={request.value.site}
+          address={request.value.values}
           onMade={onMade}
           onBusyChange={onBusy}
         />
