@@ -373,7 +373,8 @@ async function roundOf(m, into, memory, index, skipped) {
         const field = ['summary', 'description', 'lead', 'heading', 'title'].find(f => typeof entry.fields?.[f] === 'string');
         if (field && entry.sys?.url && new URL(entry.sys.url, base).pathname !== '/') {
           found.push({ id: idOf(e), field, path: new URL(entry.sys.url, base).pathname,
-            heading: entry.sys?.title ?? entry.fields?.[field] ?? entry.fields?.heading ?? '' });
+            heading: entry.sys?.title ?? entry.fields?.[field] ?? entry.fields?.heading ?? '',
+            text: typeof entry.fields?.[field] === 'string' ? entry.fields[field] : '' });
         }
         if (found.length >= 60) break;
       }
@@ -386,7 +387,8 @@ async function roundOf(m, into, memory, index, skipped) {
   reseed(100 + index);
 
   // Wait until the search documents follow the seed and dress, so neither their work nor missing answers are measured.
-  const projectWord = project ? (found.map(e => /\p{L}{4,}/u.exec(e.heading ?? '')?.[0]).find(Boolean) ?? 'pages') : null;
+  // A project's search word comes from a searchable field of one of its entries, so its searches have snippets.
+  const projectWord = project ? (/\p{L}{4,}/u.exec(found.map(e => e.text).join(' '))?.[0] ?? 'pages') : null;
   const searchList = project ? [{ word: projectWord, count: null }] : Object.values(searchWordCounts()).flat().map(w => ({ word: w.word, count: large ? w.large : w.small }));
   const exactCounts = !project && !env.PERF_EARLIER;
   m.doing = 'waiting for search documents';
@@ -417,9 +419,12 @@ async function roundOf(m, into, memory, index, skipped) {
   } });
 
   // The site's pages. First view is the first page rendered on this host and must stay so: nothing above renders one.
-  if (env.PERF_HEADLESS && !env.PERF_EARLIER) throw Object.assign(new Error('the published host has no Aronia.Razor.dll; the current checkout must have the Razor front end'), { action: true });
+  // A release from before preview.4, and a project whose host has no Razor front end, can't render them; the current
+  // checkout must.
+  const noRazor = env.PERF_HEADLESS ? (project ? "the project's host has no Razor front end" : 'the Razor front end came in preview.4') : null;
+  if (noRazor && !env.PERF_EARLIER && !project) throw Object.assign(new Error('the published host has no Aronia.Razor.dll; the current checkout must have the Razor front end'), { action: true });
   const siteAction = async (name, n, one, opts = {}) => {
-    if (env.PERF_HEADLESS) { leaveOut(name, 'the Razor front end came in preview.4'); return; }
+    if (noRazor) { leaveOut(name, noRazor); return; }
     await run(name, n, one, opts);
   };
   const checkWorked = async () => {
@@ -463,8 +468,8 @@ async function roundOf(m, into, memory, index, skipped) {
       }
     } });
     // Two pages ahead are asked for unmeasured; the address of the third is what is measured.
-    if (env.PERF_HEADLESS) {
-      leaveOut('site: a listing by tag, page 3', 'the Razor front end came in preview.4');
+    if (noRazor) {
+      leaveOut('site: a listing by tag, page 3', noRazor);
     } else if (!options.only || 'site: a listing by tag, page 3'.includes(options.only)) {
       let third = tagPath;
       for (let i = 0; i < 2; i++) {
@@ -486,12 +491,12 @@ async function roundOf(m, into, memory, index, skipped) {
   // Previews: a short-lived token for the shared drafts, then a same-origin form post into a slot, then the page with its cookies.
   // Creating the token and entering the slot are not measured. Each answer must carry the preview's own markup, edit marks and
   // the drafted text.
-  if (project) await author('PATCH', `/entries/${found[0].id}`, { set: { [found[0].field]: draftText } });
+  if (project && !noRazor) await author('PATCH', `/entries/${found[0].id}`, { set: { [found[0].field]: draftText } });
   let previewCookie = null;
   const previewPage = (path, cookie) => call('GET', withSlot(path, 'perfperfperfperf'), { raw: true, headers: { cookie, 'sec-fetch-dest': 'iframe' } });
   const previewAction = async (name, path, check) => {
     if (options.only && !name.includes(options.only)) return;
-    if (env.PERF_HEADLESS) { leaveOut(name, 'the Razor front end came in preview.4'); return; }
+    if (noRazor) { leaveOut(name, noRazor); return; }
     if (!previewCookie) {
       const made = await author('POST', '/preview-tokens', { site: 'main', shared: true }, { status: 201 });
       if (!made?.secret) throw new Error('preview.createToken returned no secret');
@@ -556,11 +561,14 @@ async function roundOf(m, into, memory, index, skipped) {
     await run('api: search as you type', 20, prefixOne, { warm: true });
   }
   const snippetWords = project ? [projectWord] : searchWords.medium;
-  await run('api: search with snippets', 20, i => call('GET', `/api/query/v1/search?site=main&limit=8&snippet=true&q=${encodeURIComponent(snippetWords[i % snippetWords.length])}`).then(r => {
-    if (!r.items?.length) throw new Error(`nothing found for "${snippetWords[i % snippetWords.length]}"`);
-    for (const item of r.items) if (!item.meta?.snippet?.text || !item.meta.snippet.matches?.length) throw new Error('a search hit has no snippet');
-    return r;
-  }), { warm: true });
+  await run('api: search with snippets', 20, i => {
+    const word = snippetWords[i % snippetWords.length];
+    return call('GET', `/api/query/v1/search?site=main&limit=8&snippet=true&q=${encodeURIComponent(word)}`).then(r => {
+      if (!r.items?.length) throw new Error(`nothing found for "${word}"`);
+      for (const item of r.items) if (!item.meta?.snippet?.text || !item.meta.snippet.matches?.length) throw new Error(`a search hit for "${word}" has no snippet`);
+      return r;
+    });
+  }, { warm: true });
 
   await siteAction('site: 1 000 pages, 16 at once', 1, async () => {
     let n = 0;
@@ -612,8 +620,8 @@ async function roundOf(m, into, memory, index, skipped) {
   // The same pages with the page cache on, which everything above is without. A host of its own, so nothing else is measured with it.
   const cached = ['site: a page, cached', 'site: the front page, cached', 'site: 1 000 pages, 16 at once, cached'];
   if (large) return;
-  if (env.PERF_HEADLESS) {
-    for (const name of cached) leaveOut(name, 'the Razor front end came in preview.4');
+  if (noRazor) {
+    for (const name of cached) leaveOut(name, noRazor);
     return;
   }
   if (options.only && !cached.some(n => n.includes(options.only))) return;

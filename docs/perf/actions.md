@@ -158,8 +158,9 @@ wider limit for times and CPU (20 %) until three runs of one release show its re
 
 To check the pinned site against a real one, run `scripts/perf/perf.sh run vps --project ../aronia-website` and the benchmark on the same
 Aronia version, then `perf.sh compare`: allocations and statements should be within a factor of 2 for a page, the front page, resolve,
-autosave, publish and the admin list. `compare` marks differences beyond a factor of 2 in bold when one side is a project, and refuses to
-compare results of two different pinned site versions.
+autosave, publish and the admin list. A project whose host has no `Aronia.Razor.dll` (one whose front end runs elsewhere) is measured
+without the site's pages and previews, which show as dashes. `compare` marks differences beyond a factor of 2 in bold when one side is a
+project, and refuses to compare results of two different pinned site versions.
 
 ## Results
 

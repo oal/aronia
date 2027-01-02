@@ -10,7 +10,7 @@
   a change meant to make something faster or smaller, run the profile before and after and `compare`: allocations and statements are
   steady, times only on one quiet machine. `--save "label"` writes `docs/perf/history/` and `trend.md`; commit them with the change.
   `--project <folder>` measures a real site (its own packages and seed; never saved in the repository) and takes an extra round for
-  allocations, as `desktop` does. Reads are warmed until a batch of 20 compiles fewer than 5 methods. `site: a page, first view` must
+  allocations, as `desktop` does; a host without `Aronia.Razor.dll` is measured without the site's pages and previews. Reads are warmed until a batch of 20 compiles fewer than 5 methods. `site: a page, first view` must
   come before every other page render on its host. An action a release cannot do is skipped and shown as a dash; any other failure fails
   the run. Exit code 2 means the harness failed, or that the site's hash differs from `scripts/perf/site/pinned.json`. The numbers inside
   .NET come from a startup hook (`scripts/perf/probe`). Ports 5217 to 5219 (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new
