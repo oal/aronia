@@ -29,6 +29,7 @@ import { placeAt } from "./caret.js";
 import { getCommand, parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
 import { PageComments } from "./comments.js";
+import { LAYER_WIDTH, placingOn } from "./layer.js";
 import { InPlaceEdit, findEditTarget, offers, type EditTarget } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress } from "./patch.js";
 import type { PreviewSession } from "./server.js";
@@ -366,7 +367,7 @@ html[data-aronia-overlay][data-aronia-link-hover] [data-aronia]:not(.aronia-high
 html[data-aronia-overlay][data-aronia-taps] [data-aronia]:not(.aronia-highlight):not(:focus-visible):hover:not(:has([data-aronia]:hover)){outline-color:transparent}
 @media (prefers-reduced-motion:reduce){html[data-aronia-overlay] [data-aronia]{transition:none!important}}
 html[data-aronia-overlay] [data-aronia].aronia-highlight{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
-#aronia-regions{position:absolute;top:0;left:0;width:0;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
+#aronia-regions{position:absolute;top:0;left:0;width:${LAYER_WIDTH}px;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
 #aronia-regions>div{position:absolute;box-sizing:border-box;pointer-events:none;border-radius:1px;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px)}
 #aronia-regions>.aronia-mark-hover{opacity:0}
 html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity var(--aronia-region-fade-out,.25s) ease-out}
@@ -515,10 +516,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const top = Math.min(...rects.map((r) => r.top));
     const right = Math.max(...rects.map((r) => r.right));
     const bottom = Math.max(...rects.map((r) => r.bottom));
-    box.style.left = `${left + win.scrollX}px`;
-    box.style.top = `${top + win.scrollY}px`;
-    box.style.width = `${right - left}px`;
-    box.style.height = `${bottom - top}px`;
+    const onLayer = placingOn(layer, win);
+    box.style.left = onLayer.left(left);
+    box.style.top = onLayer.top(top);
+    box.style.width = onLayer.size(right - left);
+    box.style.height = onLayer.size(bottom - top);
   };
   let hovered: MarkRegion | null = null;
   // The link under the pointer that a plain click follows and that holds a field (its hint shows), and the last
@@ -535,11 +537,12 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       const last = rects[rects.length - 1] ?? hoveredLink!.getBoundingClientRect();
       linkHint.textContent = hoveredLink === tapped ? (fields?.messages?.followHint ?? "Tap again to follow the link") : (fields?.messages?.linkHint ?? "Alt-click to open its field");
       // Beside the link's last line, so it covers no text of the lines around it; below it where the line has no room.
-      const width = linkHint.offsetWidth;
+      const { width, height } = linkHint.getBoundingClientRect();
       const room = root.clientWidth - 4;
       const beside = last.right + 8 + width <= room;
-      linkHint.style.left = `${(beside ? last.right + 8 : Math.max(4, Math.min(last.left, room - width))) + win.scrollX}px`;
-      linkHint.style.top = `${(beside ? last.top + (last.height - linkHint.offsetHeight) / 2 : last.bottom + 4) + win.scrollY}px`;
+      const onLayer = placingOn(layer, win);
+      linkHint.style.left = onLayer.left(beside ? last.right + 8 : Math.max(4, Math.min(last.left, room - width)));
+      linkHint.style.top = onLayer.top(beside ? last.top + (last.height - height) / 2 : last.bottom + 4);
     }
     linkHint.toggleAttribute("data-on", on);
   };
@@ -1088,6 +1091,13 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
         regionsFor(entry, path).map(({ region }) =>
           isMark(region) ? { element: region.element, locale: region.ref.locale } : { element: region, locale: parseEditableRef(region.getAttribute("data-aronia"))?.locale ?? "" },
         ),
+      entries: function* () {
+        for (const element of doc.querySelectorAll("[data-aronia]")) {
+          const ref = ignored(element) ? null : parseEditableRef(element.getAttribute("data-aronia"));
+          if (ref !== null) yield ref.entry;
+        }
+        for (const mark of marks.all()) yield mark.ref.entry;
+      },
       quiet,
       select: (selection, write) => post({ type: "aronia:selection", version: PREVIEW_PROTOCOL_VERSION, selection, ...(write ? { write: true } : {}) }),
       chosen: (id, marker) => post({ type: "aronia:chosen", version: PREVIEW_PROTOCOL_VERSION, id, ...(marker ? { marker: true } : {}) }),
@@ -1221,13 +1231,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
         continue;
       }
       if (label.style.display === "none") label.style.removeProperty("display");
-      const top = Math.min(...first.map((x) => x.top)) + win.scrollY;
-      const right = Math.max(...first.map((x) => x.right)) + win.scrollX;
-      const left = Math.min(...first.map((x) => x.left)) + win.scrollX;
-      const above = top - label.offsetHeight - 6;
-      label.toggleAttribute("data-inside", above < 0);
-      label.style.left = `${Math.max(left, right - label.offsetWidth)}px`;
-      label.style.top = `${above < 0 ? top + 4 : above}px`;
+      const top = Math.min(...first.map((x) => x.top));
+      const right = Math.max(...first.map((x) => x.right));
+      const left = Math.min(...first.map((x) => x.left));
+      const size = label.getBoundingClientRect();
+      const above = top - size.height - 6;
+      const inside = above + win.scrollY < 0;
+      const onLayer = placingOn(layer, win);
+      label.toggleAttribute("data-inside", inside);
+      label.style.left = onLayer.left(Math.max(left, right - size.width));
+      label.style.top = onLayer.top(inside ? top + 4 : above);
     }
   };
   /** Block-level elements whose text a changed block or table row can name, inside a field's region (one scan of it). */

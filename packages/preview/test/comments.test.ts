@@ -21,6 +21,8 @@ afterEach(() => {
   unmount?.();
   unmount = null;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(document, "elementFromPoint");
   document.body.innerHTML = "";
   Object.defineProperty(window, "parent", { configurable: true, get: () => window });
 });
@@ -135,6 +137,108 @@ describe("the marks", () => {
   });
 });
 
+describe("where they are drawn", () => {
+  const box = (over: Partial<DOMRect>) => ({ ...new DOMRect(0, 0, 0, 0).toJSON(), ...over }) as DOMRect;
+  const boxes = (at: (element: Element) => DOMRect | null) =>
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return at(this) ?? new DOMRect(100, 200, 400, 60);
+    });
+
+  it("counts from the layer's own place and scale, where the site positions its body or draws itself larger", () => {
+    boxes((element) => (element.id === "aronia-comments" ? box({ x: 380, left: 380, y: 40, top: 40, width: 125 }) : null));
+    const { comments, shadow } = page();
+    const { quote: _, ...whole } = words;
+    comments({ marks: [{ ...whole, path: "image" }] });
+    const drawn = shadow().querySelector<HTMLElement>(".words > div")!.style;
+    expect([drawn.left, drawn.top, drawn.width, drawn.height]).toEqual(["-224px", "128px", "320px", "48px"]);
+  });
+
+  it("is the page's own text where the browser can tint it, in the tone, the ground and the state it has", () => {
+    const highlights = new Map<string, { ranges: Range[] }>();
+    class Highlight {
+      ranges: Range[];
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges;
+      }
+    }
+    vi.stubGlobal("CSS", { highlights });
+    vi.stubGlobal("Highlight", Highlight);
+    document.adoptedStyleSheets = [];
+    const { comments, shadow, last } = page();
+    document.querySelector("p")!.style.color = "rgb(250, 250, 250)";
+    comments();
+    expect(shadow().querySelectorAll(".words > div")).toHaveLength(0);
+    expect([...highlights].map(([name, { ranges }]) => [name, ranges.map(String)])).toEqual([["aronia-comment-open-dark", ["before the cruise ships"]]]);
+    expect(document.adoptedStyleSheets).toHaveLength(1);
+    comments({ chosen: "c1", marks: [{ ...words, tone: "fixed" }] });
+    expect([...highlights.keys()]).toEqual(["aronia-comment-fixed-dark-on"]);
+    expect(last("marks")).toMatchObject({ found: ["c1"], chosen: { id: "c1" } });
+    unmount!();
+    unmount = null;
+    expect([highlights.size, document.adoptedStyleSheets.length]).toEqual([0, 0]);
+  });
+
+  it("reads how light a text is from the color it is drawn in, not from the numbers it is written with", () => {
+    const pen = { fillStyle: "", fillRect: vi.fn(), getImageData: () => ({ data: pen.fillStyle.startsWith("oklch(0.9") ? [240, 240, 238, 255] : [20, 20, 30, 255] }) };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(pen as never);
+    const real = window.getComputedStyle.bind(window);
+    let color = "oklch(0.95 0.01 100)";
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => new Proxy(real(element), { get: (style, key) => (key === "color" ? color : Reflect.get(style, key)) }));
+    const { comments, shadow } = page();
+    const ground = () => shadow().querySelector(".words > div")!.className;
+    comments();
+    expect(ground()).toBe("dark");
+    color = "oklch(0.2 0.1 280)";
+    comments({ marks: [{ ...words }], chosen: "c1" });
+    expect(ground()).toBe("on");
+  });
+
+  it("has no marker where the words are scrolled out of a box, or under a header that stays", () => {
+    const { comments, markers, last } = page(`<header style="position:sticky"><b>Menu</b></header><div id="list" style="overflow-x:auto;overflow-y:auto">${PAGE}</div>`);
+    const list = { box: new DOMRect(0, 0, 800, 600) };
+    boxes((element) => (element.id === "list" ? list.box : null));
+    let over: Element | null = null;
+    document.elementFromPoint = () => over;
+    comments();
+    expect(markers()[0]!.hidden).toBe(false);
+    list.box = new DOMRect(0, 0, 800, 150);
+    window.dispatchEvent(new Event("scroll"));
+    expect(markers()[0]!.hidden).toBe(true);
+    // It is on the page all the same: the list and the count keep it.
+    expect(last("marks")!["found"]).toEqual(["c1"]);
+    list.box = new DOMRect(0, 0, 800, 600);
+    over = document.querySelector("header b");
+    window.dispatchEvent(new Event("scroll"));
+    expect(markers()[0]!.hidden).toBe(true);
+    // A card's link that is stretched over it isn't in the way.
+    over = document.querySelector("footer");
+    window.dispatchEvent(new Event("scroll"));
+    expect(markers()[0]!.hidden).toBe(false);
+  });
+
+  it("brings the words into view at once for a person who wants less motion", () => {
+    Range.prototype.getClientRects = () => [new DOMRect(100, 4000, 80, 20)] as unknown as DOMRectList;
+    const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    const calm = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query.includes("reduced-motion") }) as MediaQueryList);
+    const { comments } = page();
+    comments({ chosen: "c1" });
+    expect(scroll.mock.calls[0]![0]).toMatchObject({ behavior: "instant" });
+    calm.mockReturnValue({ matches: false } as MediaQueryList);
+    comments({ chosen: null });
+    comments({ chosen: "c1" });
+    expect(scroll.mock.calls[1]![0]).toMatchObject({ behavior: "smooth" });
+  });
+});
+
+it("say which entries the page shows, so the admin knows whose comments to send", async () => {
+  const { comments, last } = page(`${PAGE}<p>${stegaEncode("Kari Nes", "a1:en:name")}</p>`);
+  comments({ marks: [] });
+  expect(last("marks")).toMatchObject({ found: [], entries: ["e1", "a1"] });
+  document.querySelector("footer")!.innerHTML = stegaEncode("Contact", "f1:en:title");
+  await settle(300);
+  expect([...(last("marks")!["entries"] as string[])].sort()).toEqual(["a1", "e1", "f1"]);
+});
+
 describe("a press", () => {
   it("on marked words or a marker opens the thread, a link there is followed, and beside them it ends", () => {
     const { comments, last, posted, markers } = page();
@@ -213,7 +317,10 @@ describe("a selection", () => {
     await settle();
     expect(last("selection")!["selection"]).toMatchObject({ entry: null, path: null, quote: null });
     window.getSelection()!.removeAllRanges();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "µ", code: "KeyM", ctrlKey: true, altKey: true }));
+    const event = new KeyboardEvent("keydown", { key: "µ", code: "KeyM", ctrlKey: true, altKey: true });
+    // (happy-dom takes Alt for AltGr.)
+    event.getModifierState = () => false;
+    document.dispatchEvent(event);
     expect(last("selection")).toEqual({ type: "aronia:selection", version, selection: null, write: true });
   });
 
@@ -226,6 +333,44 @@ describe("a selection", () => {
     await settle();
     comments({ marks: [{ ...words, id: "new", tone: "draft", label: undefined as never }], chosen: "new" });
     expect(window.getSelection()!.rangeCount).toBe(0);
+  });
+
+  it("is left alone by a set that comes while the person writes", () => {
+    const { comments } = page();
+    const draft = { ...words, id: "new", tone: "draft" as const, label: undefined as never };
+    comments({ marks: [draft], chosen: "new" });
+    selectWords(document.querySelector("p")!.lastChild!, 8, 31);
+    comments({ marks: [draft, words], chosen: "new" });
+    expect(window.getSelection()!.toString()).toBe("before the cruise ships");
+    comments({ marks: [{ ...draft, quote: "early" }], chosen: "new" });
+    expect(window.getSelection()!.rangeCount).toBe(0);
+  });
+});
+
+describe("the keys", () => {
+  const key = (more: KeyboardEventInit = {}, altGr = false) => {
+    const event = new KeyboardEvent("keydown", { key: "m", code: "KeyM", ctrlKey: true, altKey: true, bubbles: true, cancelable: true, ...more });
+    event.getModifierState = (name) => altGr && name === "AltGraph";
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it("leave AltGr+M to the letter it writes, and take Option on a Mac", () => {
+    const { comments, last } = page();
+    comments();
+    expect(key({ key: "µ" }, true)).toBe(false);
+    expect(last("selection")).toBeUndefined();
+    expect(key({ key: "µ", ctrlKey: false, metaKey: true }, true)).toBe(true);
+    expect(last("selection")).toMatchObject({ write: true });
+  });
+
+  it("do nothing outside Browse", () => {
+    const { comments, last, send } = page();
+    comments({ chosen: "c1" });
+    send({ type: "aronia:browse", on: false });
+    expect(key()).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect([last("selection"), last("chosen")]).toEqual([undefined, undefined]);
   });
 });
 

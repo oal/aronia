@@ -1,15 +1,18 @@
 // Comments on the page (docs/spec/15-comments.md#in-the-admin): the admin says which comments to mark (`aronia:comments`), and
 // the overlay finds their words, draws them and a marker beside each, and says which the page shows and where the chosen one
-// is (`aronia:marks`), which was pressed (`aronia:chosen`) and what the person has selected (`aronia:selection`). All of it is
-// drawn in a shadow root of the overlay's own beside the page: nothing the site renders is written to, so hydration finds
-// its elements as it left them, and the site's styles don't reach the markers. The words are tinted boxes the pointer goes
-// through, so a link, a double-click and a selection work as they did.
+// is (`aronia:marks`), which was pressed (`aronia:chosen`) and what the person has selected (`aronia:selection`). Nothing the
+// site renders is written to, so hydration finds its elements as it left them. The words are tinted by the browser itself (CSS
+// custom highlights): the tint moves, is clipped and is covered with its text, and the pointer finds the page as it was. The
+// markers, the outline of a picture, and the words in a browser without highlights are drawn in a shadow root of the
+// overlay's own beside the page, which the site's styles don't reach.
 
 import { parseEditableRef } from "./editable.js";
+import { LAYER_WIDTH, placingOn } from "./layer.js";
+import { MAX_SHOWN_ENTRIES } from "./protocol.js";
 import { blockAround, fieldTexts, findQuote, piecesOf, quoteOf, selectedIn, type FieldRef, type FieldText, type Piece } from "./quote.js";
 import type { CommentMark, CommentSelection, CommentsMessage, MarksMessage, RegionRect } from "./protocol.js";
 
-const STYLE = `:host{all:initial!important;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483645!important;--open:var(--aronia-comment-color,#4a40b4);--fixed:var(--aronia-comment-fixed-color,#0f6b66)}
+const STYLE = `:host{all:initial!important;position:absolute!important;top:0!important;left:0!important;width:${LAYER_WIDTH}px!important;height:0!important;pointer-events:none!important;overflow:visible!important;z-index:2147483645!important;--open:var(--aronia-comment-color,#4a40b4);--fixed:var(--aronia-comment-fixed-color,#0f6b66)}
 .end{position:absolute;left:0;width:1px;height:1px;pointer-events:none}
 .words>div{position:absolute;box-sizing:border-box;pointer-events:none;--tone:var(--open);border-bottom:2px solid var(--tone);background:color-mix(in srgb,var(--tone) 12%,transparent)}
 .words>.dark{--open:var(--aronia-comment-color,#aeb3f7);--fixed:var(--aronia-comment-fixed-color,#5cc2b9);--tone:var(--open)}
@@ -32,6 +35,19 @@ button:focus-visible{outline:3px solid #fff;outline-offset:-4px;box-shadow:0 0 0
 @media print{.words,.markers{display:none}}
 @media (forced-colors:active){.words>div{border-bottom-color:Highlight}.marker{border:1px solid ButtonText}}`;
 
+/** The tints, by what a mark is, the ground it is on, and whether it is chosen or under the pointer. */
+const TINTS = (["open", "fixed"] as const).flatMap((tone) =>
+  (["", "-dark"] as const).flatMap((ground) =>
+    ([["", 12], ["-over", 22], ["-on", 32]] as const).map(([state, strength]) => ({ name: `aronia-comment-${tone}${ground}${state}`, tone, dark: ground !== "", strength })),
+  ),
+);
+const COLORS = { open: ["--aronia-comment-color", "#4a40b4", "#aeb3f7"], fixed: ["--aronia-comment-fixed-color", "#0f6b66", "#5cc2b9"] } as const;
+const TINT_STYLE = `${TINTS.map(({ name, tone, dark, strength }) => {
+  const [property, light, onDark] = COLORS[tone];
+  const color = `var(${property},${dark ? onDark : light})`;
+  return `::highlight(${name}){background-color:color-mix(in srgb,${color} ${strength}%,transparent);text-decoration:underline 2px ${color}}`;
+}).join("")}@media print{${TINTS.map(({ name }) => `::highlight(${name}){background-color:transparent;text-decoration:none}`).join("")}}`;
+
 /** A picture's place among the page's own elements. */
 const PICTURES = "img,picture,video,svg[role=img]";
 /** What a press on is the page's own. */
@@ -47,6 +63,12 @@ const THREAD_ROOM = 360;
 const SETTLE_MS = 1200;
 /** How long the page is left to settle before the comments are looked for again. */
 const LOOK_MS = 120;
+/** An `overflow` that hides what is outside it. */
+const CLIPS = /^(auto|scroll|hidden|clip|overlay)$/;
+/** What says that something on the page moves, or has moved. */
+const MOVES = ["transitionrun", "transitionend", "animationend"] as const;
+/** How long after such a word the markers follow it. */
+const FOLLOW_MS = 1000;
 const GAP = 14;
 const STEP = 34;
 /** How much larger than in a page drawn at its own size a marker gets. */
@@ -62,8 +84,18 @@ interface Found {
   box: boolean;
   /** Its text is drawn light, so the ground is dark. */
   dark: boolean;
+  /** The words as the browser tints them. */
+  ranges: Range[];
+  /** What clips it: its marker shows only where it does. */
+  clips: HTMLElement[];
   boxes: HTMLElement[];
   marker: HTMLButtonElement | null;
+}
+
+/** The words being written about, to tell whether they are the same. */
+function draftOf(message: CommentsMessage | null): string | null {
+  const draft = message?.marks.find((mark) => mark.tone === "draft");
+  return draft === undefined ? null : JSON.stringify(draft);
 }
 
 export interface CommentsHost {
@@ -72,12 +104,17 @@ export interface CommentsHost {
   ignored: (node: Node) => boolean;
   /** The page's regions of a field (its own, those inside it, else the closest around it), or of the whole entry, in its order. */
   regions: (entry: string, path: string | undefined) => { element: Element; locale: string }[];
+  /** The entries the page shows anything of. */
+  entries: () => Iterable<string>;
   /** Comments are only for somebody who reads the page (Browse), not while it is edited or pointed at. */
   quiet: () => boolean;
   select: (selection: CommentSelection | null, write: boolean) => void;
   chosen: (id: string | null, marker: boolean) => void;
-  marks: (message: Pick<MarksMessage, "found" | "chosen">) => void;
+  marks: (message: Pick<MarksMessage, "found" | "entries" | "chosen">) => void;
 }
+
+/** AltGr, which Windows reports as Ctrl and Alt: it writes a letter (µ). Option on a Mac does too, where Cmd says it is a shortcut. */
+export const writesLetter = (event: KeyboardEvent): boolean => !event.metaKey && event.getModifierState?.("AltGraph") === true;
 
 const unite = (rects: readonly DOMRect[]): RegionRect => {
   const x = Math.min(...rects.map((r) => r.left));
@@ -108,6 +145,15 @@ export class PageComments {
   private readonly words: HTMLElement;
   private readonly markers: HTMLElement;
   private readonly pictureButton: HTMLButtonElement;
+  /** The browser tints the words: none where it has no highlights. */
+  private readonly sheet: CSSStyleSheet | null;
+  private readonly watch: IntersectionObserver | null;
+  private entries: string[] = [];
+  private tinted = "";
+  /** Until when what moves on the page is followed. */
+  private following = 0;
+  /** What a color is when it is drawn, by how the page writes it. */
+  private readonly colors = new Map<string, boolean>();
   /** Lets a short page scroll until the thread has room under the words, without touching its layout. */
   private readonly end: HTMLElement;
   private asked: CommentsMessage | null = null;
@@ -159,6 +205,11 @@ export class PageComments {
       this.win.focus();
     });
     doc.body.appendChild(this.root);
+    this.sheet = this.tintSheet();
+    // What a carousel or a list brings in or takes out of sight moves without the page scrolling.
+    this.watch = typeof this.win.IntersectionObserver === "function" ? new this.win.IntersectionObserver(() => this.place(), { threshold: [0, 0.25, 0.5, 0.75, 1] }) : null;
+    for (const type of MOVES) doc.addEventListener(type, this.onMotion, true);
+    doc.addEventListener("click", this.onClicked, true);
     doc.addEventListener("selectionchange", this.onSelection);
     for (const type of ["pointerup", "pointercancel"] as const) doc.addEventListener(type, this.onRelease, true);
     doc.addEventListener("keydown", this.onKey, true);
@@ -168,6 +219,7 @@ export class PageComments {
   /** The admin's set. */
   show(message: CommentsMessage): void {
     const before = this.asked?.chosen ?? null;
+    const had = draftOf(this.asked);
     this.asked = message;
     if (message.chosen !== null && message.chosen !== before) this.reveal = message.chosen;
     else if (message.chosen === null) {
@@ -181,7 +233,9 @@ export class PageComments {
       this.say(null);
     }
     // What is being written about is marked: the browser's own selection under it isn't needed.
-    if (message.marks.some((mark) => mark.tone === "draft")) {
+    // Only when it is new: the set comes again while the person writes, who may have selected something else since.
+    const draft = draftOf(message);
+    if (draft !== null && draft !== had) {
       this.selection = this.selectedRange = this.selectedPicture = null;
       this.win.getSelection()?.removeAllRanges();
     }
@@ -193,7 +247,10 @@ export class PageComments {
     if (this.asked === null) return;
     this.place();
     if (this.selection !== null) this.resay();
-    if (this.asked.marks.length === 0) return;
+    this.lookSoon();
+  }
+
+  private lookSoon(): void {
     clearTimeout(this.looking);
     this.looking = setTimeout(() => this.look(), LOOK_MS);
   }
@@ -206,10 +263,11 @@ export class PageComments {
     if (this.selection !== null) this.resay();
   }
 
-  /** The page grew or shrank: what was just revealed is brought back. */
+  /** The page grew or shrank: what was just revealed is brought back. Text that was folded away may show now. */
   resized(): void {
     if (this.asked === null) return;
     this.place();
+    this.lookSoon();
     const chosen = this.chosen();
     if (chosen !== null && Date.now() < this.settling) this.bring(chosen, "instant" as ScrollBehavior);
   }
@@ -228,7 +286,7 @@ export class PageComments {
     if (target.closest(ACTS) !== null) return;
     const selected = this.win.getSelection();
     if (event.detail > 1 || (selected !== null && !selected.isCollapsed)) return;
-    const found = this.at(event.clientX, event.clientY);
+    const found = this.at(target, event.clientX, event.clientY);
     if (found !== null) return this.host.chosen(found.mark.id, false);
     const picture = this.asked.select ? this.pictureAt(target) : null;
     // Under a finger no button shows over a picture: a press on it is what offers one.
@@ -247,7 +305,7 @@ export class PageComments {
     if (this.asked === null) return;
     const target = event.target as Element | null;
     if (target === null || typeof target.closest !== "function" || target === this.root) return;
-    const on = this.host.quiet() && target.closest(ACTS) === null ? this.at(event.clientX, event.clientY) : null;
+    const on = this.host.quiet() && target.closest(ACTS) === null ? this.at(target, event.clientX, event.clientY) : null;
     if (on !== this.over) {
       this.over = on;
       this.doc.documentElement.toggleAttribute("data-aronia-comment-over", on !== null);
@@ -260,8 +318,9 @@ export class PageComments {
     this.picture = picture.element;
     this.pictureButton.hidden = false;
     const box = picture.element.getBoundingClientRect();
-    this.pictureButton.style.left = `${box.right - 10 - this.pictureButton.offsetWidth + this.win.scrollX}px`;
-    this.pictureButton.style.top = `${Math.max(box.top, 0) + 10 + this.win.scrollY}px`;
+    const layer = placingOn(this.root, this.win);
+    this.pictureButton.style.left = layer.left(box.right - 10 - this.pictureButton.getBoundingClientRect().width);
+    this.pictureButton.style.top = layer.top(Math.max(box.top, 0) + 10);
   }
 
   dispose(): void {
@@ -272,17 +331,61 @@ export class PageComments {
     for (const type of ["pointerup", "pointercancel"] as const) this.doc.removeEventListener(type, this.onRelease, true);
     this.doc.removeEventListener("keydown", this.onKey, true);
     this.doc.removeEventListener("pointerdown", this.onPress, true);
+    for (const type of MOVES) this.doc.removeEventListener(type, this.onMotion, true);
+    this.doc.removeEventListener("click", this.onClicked, true);
+    this.watch?.disconnect();
+    if (this.sheet !== null) {
+      for (const { name } of TINTS) this.win.CSS.highlights.delete(name);
+      this.doc.adoptedStyleSheets = this.doc.adoptedStyleSheets.filter((sheet) => sheet !== this.sheet);
+    }
     this.doc.documentElement.removeAttribute("data-aronia-comment-over");
     this.root.remove();
   }
 
   // ---- The marks ----
 
+  /** The tints' styles, adopted by the page: no element is added. Null where the browser can't tint. */
+  private tintSheet(): CSSStyleSheet | null {
+    if (typeof this.win.Highlight !== "function" || this.win.CSS?.highlights === undefined) return null;
+    try {
+      const sheet = new this.win.CSSStyleSheet();
+      sheet.replaceSync(TINT_STYLE);
+      this.doc.adoptedStyleSheets = [...this.doc.adoptedStyleSheets, sheet];
+      return sheet;
+    } catch {
+      return null;
+    }
+  }
+
+  private readonly onMotion = (event: Event): void => {
+    const target = event.target;
+    if (!(target instanceof this.win.Element) || !this.found.some((f) => target.contains(f.element))) return;
+    const waiting = this.following > 0;
+    this.following = Date.now() + FOLLOW_MS;
+    if (!waiting) this.follow();
+    this.lookSoon();
+  };
+
+  /** Draws the markers frame by frame while what they stand at moves. */
+  private follow(): void {
+    this.win.requestAnimationFrame(() => {
+      if (this.asked === null || Date.now() > this.following) return void (this.following = 0);
+      this.place();
+      this.follow();
+    });
+  }
+
+  /** A press may have unfolded something. */
+  private readonly onClicked = (event: Event): void => {
+    if (this.asked !== null && event.target !== this.root) this.lookSoon();
+  };
+
   /** Finds every comment on the page as it is now, and draws it. */
   private look(): void {
     clearTimeout(this.looking);
     const asked = this.asked;
     if (asked === null) return;
+    this.entries = [...new Set(this.host.entries())].slice(0, MAX_SHOWN_ENTRIES);
     const fields = asked.marks.length > 0 ? fieldTexts(this.doc.body, this.host.ignored) : [];
     const markers = new Map(this.found.map((f) => [f.mark.id, f.marker]));
     for (const f of this.found) for (const box of f.boxes) box.remove();
@@ -291,8 +394,7 @@ export class PageComments {
     for (const mark of asked.marks) {
       const place = this.find(mark, fields);
       if (place === null) continue;
-      const light = this.isLight(place.element);
-      found.push({ mark, ...place, dark: light, boxes: [], marker: mark.label === undefined ? null : (markers.get(mark.id) ?? this.newMarker()) });
+      found.push({ mark, ...place, dark: this.isLight(place.element), ranges: this.rangesOf(place.pieces), clips: this.clipsOf(place.element), boxes: [], marker: mark.label === undefined ? null : (markers.get(mark.id) ?? this.newMarker()) });
       markers.delete(mark.id);
     }
     for (const marker of markers.values()) marker?.remove();
@@ -312,6 +414,9 @@ export class PageComments {
       marker.onclick = () => this.host.chosen(mark.id, true);
       previous = marker;
     }
+    this.watch?.disconnect();
+    for (const element of new Set(this.found.map((f) => f.element))) this.watch?.observe(element);
+    this.tinted = "";
     this.place();
     const chosen = this.chosen();
     if (chosen !== null && this.reveal === chosen.mark.id) {
@@ -364,15 +469,42 @@ export class PageComments {
 
   private rects(found: Found): DOMRect[] {
     if (found.box) return found.element.isConnected ? [...found.element.getClientRects()].slice(0, 1) : [];
-    const rects: DOMRect[] = [];
-    for (const { node, start, end } of found.pieces) {
-      if (!node.isConnected) continue;
+    return lines(found.ranges.flatMap((range) => (range.startContainer.isConnected ? [...range.getClientRects()] : [])));
+  }
+
+  private rangesOf(pieces: readonly Piece[]): Range[] {
+    return pieces.map(({ node, start, end }) => {
       const range = this.doc.createRange();
-      range.setStart(node, Math.min(start, node.data.length));
-      range.setEnd(node, Math.min(end, node.data.length));
-      rects.push(...range.getClientRects());
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      return range;
+    });
+  }
+
+  /** What clips an element, inside the page. */
+  private clipsOf(element: Element): HTMLElement[] {
+    const clips: HTMLElement[] = [];
+    for (let up = element.parentElement; up !== null && up !== this.doc.body && up !== this.doc.documentElement; up = up.parentElement) {
+      const { overflowX, overflowY } = this.win.getComputedStyle(up);
+      if (CLIPS.test(overflowX) || CLIPS.test(overflowY)) clips.push(up);
     }
-    return lines(rects);
+    return clips;
+  }
+
+  /** Whether the person can see where a mark begins: not scrolled out of a box inside the page, nor under a header that stays. */
+  private inSight({ element, clips }: Found, rect: DOMRect): boolean {
+    const x = rect.left + Math.min(rect.width, 40) / 2;
+    const y = rect.top + rect.height / 2;
+    for (const clip of clips) {
+      const box = clip.getBoundingClientRect();
+      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return false;
+    }
+    const over = this.doc.elementFromPoint?.(x, y) ?? null;
+    if (over === null || this.host.ignored(over)) return true;
+    for (let up: Element | null = over; up !== null && !up.contains(element); up = up.parentElement) {
+      if (/^(fixed|sticky)$/.test(this.win.getComputedStyle(up).position)) return false;
+    }
+    return true;
   }
 
   private grow(): number {
@@ -381,53 +513,57 @@ export class PageComments {
 
   /** Draws every mark and marker where its words are now, and says where the chosen one is. */
   private place(): void {
-    const x = this.win.scrollX;
-    const y = this.win.scrollY;
+    const layer = placingOn(this.root, this.win);
     const room = this.doc.documentElement.clientWidth - 6;
     // The admin draws a wide page smaller: what is pressed here keeps its size on the screen.
     const k = this.grow();
     this.root.style.setProperty("--k", String(k));
-    const step = STEP * k;
+    const drawn = k * layer.scale;
+    const step = STEP * drawn;
     const taken: { left: number; top: number }[] = [];
     const showing: string[] = [];
     let at: MarksMessage["chosen"] = null;
     // Measured first, then drawn: each write between two reads would have the browser lay the page out again.
-    const measured = this.found.map((found) => ({ found, rects: this.rects(found), side: found.element.isConnected ? found.element.getBoundingClientRect() : null, width: found.marker?.offsetWidth ?? 0 }));
-    for (const { found, rects, side, width } of measured) {
-      while (found.boxes.length > rects.length) found.boxes.pop()!.remove();
-      rects.forEach((rect, i) => {
+    const measured = this.found.map((found) => {
+      const rects = this.rects(found);
+      return { found, rects, seen: rects.length > 0 && found.marker !== null && this.inSight(found, rects[0]!), side: found.element.isConnected ? found.element.getBoundingClientRect() : null, width: found.marker?.getBoundingClientRect().width ?? 0 };
+    });
+    for (const { found, rects, seen, side, width } of measured) {
+      const drawnHere = found.box || this.sheet === null ? rects : [];
+      while (found.boxes.length > drawnHere.length) found.boxes.pop()!.remove();
+      drawnHere.forEach((rect, i) => {
         let box = found.boxes[i];
         if (box === undefined) {
           box = this.doc.createElement("div");
           this.words.appendChild(box);
           found.boxes.push(box);
         }
-        box.style.left = `${rect.left + x}px`;
-        box.style.top = `${rect.top + y}px`;
-        box.style.width = `${rect.width}px`;
+        box.style.left = layer.left(rect.left);
+        box.style.top = layer.top(rect.top);
+        box.style.width = layer.size(rect.width);
         // The line stands a little under the letters.
-        box.style.height = `${rect.height + (found.box ? 0 : 2)}px`;
+        box.style.height = layer.size(rect.height + (found.box ? 0 : 2));
       });
       const marker = found.marker;
-      if (marker !== null) marker.hidden = rects.length === 0;
+      if (marker !== null) marker.hidden = !seen;
       if (rects.length === 0 || side === null) continue;
       showing.push(found.mark.id);
       if (found.mark.id === this.asked?.chosen) at = { id: found.mark.id, rect: unite(rects) };
-      if (marker === null) continue;
+      if (marker === null || !seen) continue;
       const first = rects[0]!;
       const fits = side.right + GAP + width <= room;
       let left = fits ? side.right + GAP : found.box ? Math.min(side.right, room) - width - 10 : Math.min(first.right, room - width);
-      let top = found.box ? Math.max(first.top, 0 - y) + (fits ? 0 : 10) : fits ? first.top + (first.height - 30 * k) / 2 : first.top - 32 * k;
+      let top = found.box ? first.top + (fits ? 0 : 10) : fits ? first.top + (first.height - 30 * drawn) / 2 : first.top - 32 * drawn;
       left = Math.max(4, left);
       // Two on one line stand under each other.
       while (taken.some((t) => Math.abs(t.left - left) < step && Math.abs(t.top - top) < step)) top += step;
       taken.push({ left, top });
       marker.classList.toggle("tucked", !fits && !found.box);
-      marker.style.left = `${left + x}px`;
-      marker.style.top = `${top + y}px`;
+      marker.style.left = layer.left(left);
+      marker.style.top = layer.top(top);
     }
     this.paint();
-    const message = { found: showing, chosen: at };
+    const message = { found: showing, entries: this.entries, chosen: at };
     const said = JSON.stringify(message);
     if (said === this.said) return;
     this.said = said;
@@ -446,10 +582,29 @@ export class PageComments {
       if (on) found.marker?.setAttribute("aria-current", "true");
       else found.marker?.removeAttribute("aria-current");
     }
+    this.tint();
+  }
+
+  /** Has the browser tint the words, where what it tints or how has changed. */
+  private tint(): void {
+    if (this.sheet === null) return;
+    const words = this.found.filter((f) => !f.box);
+    const tintOf = (found: Found) => `aronia-comment-${found.mark.tone === "fixed" ? "fixed" : "open"}${found.dark ? "-dark" : ""}${found.mark.id === this.asked?.chosen ? "-on" : found === this.over ? "-over" : ""}`;
+    const named = words.map((f) => ({ name: tintOf(f), ranges: f.ranges }));
+    // Never what `tinted` is after a look, which has new ranges under the same names.
+    const said = `.${named.map(({ name }) => name).join()}`;
+    if (said === this.tinted) return;
+    this.tinted = said;
+    for (const { name } of TINTS) {
+      const ranges = named.filter((n) => n.name === name).flatMap((n) => n.ranges);
+      if (ranges.length > 0) this.win.CSS.highlights.set(name, new this.win.Highlight(...ranges));
+      else this.win.CSS.highlights.delete(name);
+    }
   }
 
   /** Brings what a thread is about into view, with room for the thread under it; where both show already nothing moves. */
   private bring(found: Found, behavior: ScrollBehavior): void {
+    this.unclip(found);
     const rects = this.rects(found);
     if (rects.length === 0) return;
     const { y, height } = unite(rects);
@@ -460,16 +615,29 @@ export class PageComments {
     const still = typeof this.win.matchMedia === "function" && this.win.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const top = Math.max(0, this.win.scrollY + y - view * (narrow ? REVEALED_AT_NARROW : REVEALED_AT));
     this.end.hidden = false;
-    this.end.style.top = `${top + view - 1}px`;
+    this.end.style.top = placingOn(this.root, this.win).top(top + view - 1 - this.win.scrollY);
     this.win.scrollTo({ top, left: this.win.scrollX, behavior: still ? ("instant" as ScrollBehavior) : behavior });
   }
 
-  /** The marked words at a point; of two, the shorter. */
-  private at(x: number, y: number): Found | null {
+  /** Scrolls the boxes inside the page that have it out of sight. */
+  private unclip(found: Found): void {
+    for (const clip of found.clips) {
+      const rect = this.rects(found)[0];
+      if (rect === undefined) return;
+      const box = clip.getBoundingClientRect();
+      const { overflowX, overflowY } = this.win.getComputedStyle(clip);
+      if (/auto|scroll/.test(overflowY) && (rect.top < box.top || rect.bottom > box.bottom)) clip.scrollTop += rect.top - box.top - box.height / 3;
+      if (/auto|scroll/.test(overflowX) && (rect.left < box.left || rect.right > box.right)) clip.scrollLeft += rect.left - box.left - box.width / 3;
+    }
+  }
+
+  /** The marked words at a point of an element; of two, the shorter. */
+  private at(target: Element, x: number, y: number): Found | null {
     let best: Found | null = null;
     let least = Infinity;
     for (const found of this.found) {
-      if (found.box || found.mark.tone === "draft") continue;
+      // What lies over the words, or where they would be if they weren't clipped, is another element's.
+      if (found.box || found.mark.tone === "draft" || !found.pieces.some(({ node }) => node.parentElement?.contains(target) === true || target === found.element)) continue;
       const rects = this.rects(found);
       if (!rects.some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom + 2)) continue;
       const size = rects.reduce((sum, r) => sum + r.width, 0);
@@ -483,9 +651,27 @@ export class PageComments {
   }
 
   private isLight(element: Element): boolean {
-    const parts = this.win.getComputedStyle(element).color.match(/[\d.]+/g)?.map(Number) ?? [];
-    const scale = parts.length >= 3 && parts.slice(0, 3).every((n) => n <= 1) ? 255 : 1;
-    return parts.length >= 3 && (0.299 * parts[0]! + 0.587 * parts[1]! + 0.114 * parts[2]!) * scale > 150;
+    const { color } = this.win.getComputedStyle(element);
+    let light = this.colors.get(color);
+    if (light === undefined) {
+      const rgb = this.drawn(color);
+      this.colors.set(color, (light = rgb !== null && 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] > 150));
+    }
+    return light;
+  }
+
+  /** A color as the browser draws it, however it is written: `oklch()` and `color()` say nothing of how light they are by their numbers. */
+  private drawn(color: string): readonly [number, number, number] | null {
+    const plain = /^rgba?\((\d+), (\d+), (\d+)/.exec(color);
+    if (plain !== null) return [Number(plain[1]), Number(plain[2]), Number(plain[3])];
+    const canvas = this.doc.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const pen = canvas.getContext?.("2d") ?? null;
+    if (pen === null) return null;
+    pen.fillStyle = color;
+    pen.fillRect(0, 0, 1, 1);
+    const [red = 0, green = 0, blue = 0] = pen.getImageData(0, 0, 1, 1).data;
+    return [red, green, blue];
   }
 
   private newMarker(): HTMLButtonElement {
@@ -562,7 +748,7 @@ export class PageComments {
       return;
     }
     // Ctrl+Alt+M (on a Mac Cmd+Option+M), as where people comment on documents already. By the key's place: Option writes another letter.
-    if (this.asked.select && event.altKey && (event.ctrlKey || event.metaKey) && event.code === "KeyM") {
+    if (this.asked.select && event.altKey && (event.ctrlKey || event.metaKey) && !writesLetter(event) && event.code === "KeyM") {
       event.preventDefault();
       const focused = this.doc.activeElement;
       const picture = this.read() === null && focused !== null ? this.pictureAt(focused) : null;

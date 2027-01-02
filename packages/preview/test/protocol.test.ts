@@ -122,8 +122,8 @@ const fromPage: [{ type: string }, PreviewMessage][] = [
   [{ type: "aronia:selection", version, selection: null, write: true } satisfies SelectionMessage as { type: string }, { kind: "selection", selection: null, write: true }],
   [{ type: "aronia:chosen", version, id: "c1", marker: true } satisfies ChosenMessage as { type: string }, { kind: "chosen", id: "c1", marker: true }],
   [{ type: "aronia:chosen", version, id: null } satisfies ChosenMessage as { type: string }, { kind: "chosen", id: null, marker: false }],
-  [{ type: "aronia:marks", version, found: ["c1"], chosen: { id: "c1", rect } } satisfies MarksMessage as { type: string }, { kind: "marks", found: ["c1"], chosen: { id: "c1", rect } }],
-  [{ type: "aronia:marks", version, found: [], chosen: null } satisfies MarksMessage as { type: string }, { kind: "marks", found: [], chosen: null }],
+  [{ type: "aronia:marks", version, found: ["c1"], entries: ["e1"], chosen: { id: "c1", rect } } satisfies MarksMessage as { type: string }, { kind: "marks", found: ["c1"], entries: ["e1"], chosen: { id: "c1", rect } }],
+  [{ type: "aronia:marks", version, found: [], entries: [], chosen: null } satisfies MarksMessage as { type: string }, { kind: "marks", found: [], entries: [], chosen: null }],
 ];
 
 describe("the protocol module", () => {
@@ -259,6 +259,9 @@ describe("the limits", () => {
     expect(readComments({ ...comments, marks: [{ id: "" }, null, { id: "c", entry: "e", tone: "loud" }, marks[0]] })?.marks).toEqual([marks[0]]);
     const read = readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, quote: "x".repeat(600), before: "y".repeat(99) } });
     expect(read).toMatchObject({ selection: { quote: "x".repeat(500), before: "y".repeat(32) } });
+    // What is beside the quote is what is nearest to it, in whole characters, whatever an overlay sent.
+    const cut = readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, quote: `${"x".repeat(499)}😀`, before: `\ude00${"y".repeat(20)}😀${"z".repeat(31)}`, after: `${"z".repeat(31)}😀` } });
+    expect(cut).toMatchObject({ selection: { quote: "x".repeat(499), before: "z".repeat(31), after: "z".repeat(31) } });
     // A quote without an address says nothing of whose words they are.
     expect(readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, path: "" } })).toMatchObject({ selection: wholePage });
   });

@@ -263,6 +263,15 @@ describe("comparing two frames (M24)", () => {
 });
 
 describe("changed blocks and sticky outlines (M24)", () => {
+  it("counts from the layer's own place and scale, where the site positions its body or draws itself larger", () => {
+    page(`<nav id="menu" data-aronia="a1:en:menu">Contents</nav>`);
+    at(document.querySelector<HTMLElement>("#menu")!, 200, 50);
+    vi.spyOn(document.querySelector("#aronia-regions")!, "getBoundingClientRect").mockReturnValue({ x: 380, left: 380, y: 40, top: 40, width: 125, height: 0 } as DOMRect);
+    send({ type: "aronia:outline", entries: [{ entry: "a1", paths: ["menu"] }], style: "solid", labels: {} });
+    const { top, height } = document.querySelector<HTMLElement>(".aronia-compare-outline")!.style;
+    expect([top, height]).toEqual(["128px", "40px"]);
+  });
+
   it("follows a sticky element when the page itself scrolls, once per frame and without searching the page again", () => {
     page(`<nav id="sticky" data-aronia="a1:en:menu">Contents</nav>`);
     const sticky = document.querySelector<HTMLElement>("#sticky")!;

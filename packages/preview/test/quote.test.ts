@@ -86,3 +86,34 @@ describe("a quote", () => {
     expect(piecesOf(field, at.from, at.to).map(({ node, start, end }) => node.data.slice(start, end))).toEqual(["at ", "Bryggen", " early"]);
   });
 });
+
+describe("whole characters", () => {
+  const family = "👩‍👩‍👧"; // 8 UTF-16 units, one character
+  const wellFormed = (text: string) => !/\p{Surrogate}/u.test(text);
+
+  it("are never cut in the text on each side, nor in a long quote", () => {
+    for (let pad = 0; pad < 9; pad++) {
+      document.body.innerHTML = `<p>${before(`${"a".repeat(pad)}${family.repeat(6)}${"b".repeat(pad)}word${"c".repeat(pad)}${family.repeat(6)}`, "body")}</p>`;
+      const said = quoted("word")!;
+      for (const side of [said.before, said.after]) {
+        expect(side.length).toBeLessThanOrEqual(32);
+        expect(side.length).toBeGreaterThan(20);
+        expect(wellFormed(side)).toBe(true);
+        // Only whole families: no lone joiner or half of one.
+        expect(side.replace(/^a*/, "").replaceAll(family, "").replace(/[abc]/g, "")).toBe("");
+      }
+    }
+    document.body.innerHTML = `<p>${before(`x${family.repeat(100)}`, "body")}</p>`;
+    const long = quoted("x", family.repeat(100))!;
+    expect(long.quote.length).toBeLessThanOrEqual(500);
+    expect(long.quote.slice(1).replaceAll(family, "")).toBe("");
+  });
+});
+
+describe("hidden text", () => {
+  it("isn't in a quote, nor in what stands beside it", () => {
+    document.body.innerHTML = `<p>${before("Open ", "body")}<span style="display:none"><b>secret</b></span><span style="visibility:hidden">hush</span>every day</p>`;
+    expect(said()).toEqual([["body", "Open every day"]]);
+    expect(quoted("Open", "every")).toMatchObject({ quote: "Open every", after: " day" });
+  });
+});

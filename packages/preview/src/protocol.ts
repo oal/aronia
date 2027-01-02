@@ -38,13 +38,40 @@ export const MAX_BLOCKS = 64;
 export const FINGERPRINT_LENGTH = 64;
 
 /** How many comments the admin has marked on a page at most (more are ignored). */
-export const MAX_COMMENT_MARKS = 200;
+export const MAX_COMMENT_MARKS = 500;
+
+/** How many entries a page names as shown, at most. */
+export const MAX_SHOWN_ENTRIES = 200;
 
 /** How long the words a comment quotes are, at most. */
 export const QUOTE_LENGTH = 500;
 
 /** How much text on each side of the words goes with them, to tell equal ones apart. */
 export const QUOTE_CONTEXT = 32;
+
+const CHARACTERS = typeof Intl === "object" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+/** How far around a cut is looked for the character it is in. */
+const LONGEST_CHARACTER = 64;
+
+/** The place at or before `at` (or with `after`, at or after it) where a character as people see them begins: an emoji is several code units. */
+export function characterAt(text: string, at: number, after = false): number {
+  if (at <= 0) return 0;
+  if (at >= text.length) return text.length;
+  const from = Math.max(0, at - LONGEST_CHARACTER);
+  const found = CHARACTERS?.segment(text.slice(from, at + LONGEST_CHARACTER)).containing(at - from);
+  if (found !== undefined && (from === 0 || found.index > 0)) {
+    const begins = from + found.index;
+    return begins === at || !after ? begins : begins + found.segment.length;
+  }
+  const splits = /[\uD800-\uDBFF]/.test(text[at - 1]!) && /[\uDC00-\uDFFF]/.test(text[at]!);
+  return splits ? at + (after ? 1 : -1) : at;
+}
+
+/** The first `most` code units of a text, or the last with `fromEnd`, in whole characters. */
+export function cutText(text: string, most: number, fromEnd = false): string {
+  if (text.length <= most) return text;
+  return fromEnd ? text.slice(characterAt(text, text.length - most, true)) : text.slice(0, characterAt(text, most));
+}
 
 // ---- Messages from the page to the admin (`aronia:point` goes both ways) ----
 
@@ -185,11 +212,15 @@ export interface ChosenMessage {
   marker?: true;
 }
 
-/** Preview to admin: which of the comments the page shows, in its order, and where the chosen one is (null while it doesn't show). */
+/**
+ * Preview to admin: which of the comments the page shows, in its order, where the chosen one is (null while it doesn't show), and
+ * the entries the page shows anything of, whose comments it can mark.
+ */
 export interface MarksMessage {
   type: "aronia:marks";
   version: number;
   found: string[];
+  entries: string[];
   chosen: { id: string; rect: RegionRect } | null;
 }
 
@@ -655,7 +686,7 @@ export type PreviewMessage =
   | { kind: "scroll"; scroll: ScrollPosition }
   | { kind: "selection"; selection: CommentSelection | null; write: boolean }
   | { kind: "chosen"; id: string | null; marker: boolean }
-  | { kind: "marks"; found: string[]; chosen: MarksMessage["chosen"] };
+  | { kind: "marks"; found: string[]; entries: string[]; chosen: MarksMessage["chosen"] };
 
 /** Reads the place in a focus message; undefined for anything else (an older overlay sends none). */
 export function readCaretPlace(data: unknown): CaretPlace | undefined {
@@ -673,11 +704,13 @@ function readSelection(value: unknown): CommentSelection | null {
   const s = value as { [K in keyof CommentSelection]?: unknown };
   const rect = readRect(s.rect);
   if (rect === null) return null;
-  const side = (text: unknown) => (typeof text === "string" ? text.slice(0, QUOTE_CONTEXT) : "");
+  // Half an emoji is no text a request can carry, whoever cut it.
+  const whole = (text: string) => text.replace(/\p{Surrogate}/gu, "");
+  const side = (text: unknown, fromEnd: boolean) => (typeof text === "string" ? cutText(whole(text), QUOTE_CONTEXT, fromEnd) : "");
   const addressed = typeof s.entry === "string" && s.entry.length > 0 && typeof s.locale === "string" && typeof s.path === "string" && s.path.length > 0;
   if (!addressed) return { entry: null, locale: null, path: null, quote: null, before: "", after: "", rect };
-  const quote = typeof s.quote === "string" && s.quote.trim().length > 0 ? s.quote.slice(0, QUOTE_LENGTH) : null;
-  return { entry: s.entry as string, locale: s.locale as string, path: s.path as string, quote, before: quote === null ? "" : side(s.before), after: quote === null ? "" : side(s.after), rect };
+  const quote = typeof s.quote === "string" && whole(s.quote).trim().length > 0 ? cutText(whole(s.quote), QUOTE_LENGTH) : null;
+  return { entry: s.entry as string, locale: s.locale as string, path: s.path as string, quote, before: quote === null ? "" : side(s.before, true), after: quote === null ? "" : side(s.after, false), rect };
 }
 
 /**
@@ -709,6 +742,7 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     id?: unknown;
     marker?: unknown;
     found?: unknown;
+    entries?: unknown;
     chosen?: unknown;
   };
   if (m.version !== PREVIEW_PROTOCOL_VERSION) return null;
@@ -724,6 +758,7 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     return {
       kind: "marks",
       found: m.found.filter((id): id is string => typeof id === "string").slice(0, MAX_COMMENT_MARKS),
+      entries: Array.isArray(m.entries) ? m.entries.filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, MAX_SHOWN_ENTRIES) : [],
       chosen: rect !== null && typeof at?.id === "string" ? { id: at.id, rect } : null,
     };
   }

@@ -5,7 +5,7 @@
 
 import { parseEditableRef } from "./editable.js";
 import { opensWithMark } from "./marks.js";
-import { QUOTE_CONTEXT, QUOTE_LENGTH } from "./protocol.js";
+import { characterAt, cutText, QUOTE_CONTEXT, QUOTE_LENGTH } from "./protocol.js";
 import { stegaSplit } from "./stega.js";
 
 /** A field's address, as `data-aronia` and the marks have it. */
@@ -52,7 +52,24 @@ export function blockAround(node: Node): Element | null {
   return element;
 }
 
-/** Every field's text on the page, in its order, by address. */
+/** Whether the person sees an element's text: laid out, visible, and not kept for a screen reader alone. */
+function shows(element: HTMLElement): boolean {
+  const view = element.ownerDocument.defaultView;
+  if (view === null) return true;
+  if (typeof element.checkVisibility === "function") {
+    if (!element.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })) return false;
+  } else {
+    if (view.getComputedStyle(element).visibility !== "visible") return false;
+    for (let up: Element | null = element; up !== null; up = up.parentElement) if (view.getComputedStyle(up).display === "none") return false;
+  }
+  for (let up: HTMLElement | null = element; up !== null && up.offsetWidth <= 1 && up.offsetHeight <= 1; up = up.parentElement) {
+    const { position, overflow } = view.getComputedStyle(up);
+    if ((position === "absolute" || position === "fixed") && overflow === "hidden") return false;
+  }
+  return true;
+}
+
+/** Every field's text on the page as the person sees it, in its order, by address. */
 export function fieldTexts(root: Element, ignored: (node: Node) => boolean): FieldText[] {
   const doc = root.ownerDocument;
   interface Draft {
@@ -86,6 +103,12 @@ export function fieldTexts(root: Element, ignored: (node: Node) => boolean): Fie
     return null;
   };
   const walker = doc.createTreeWalker(root, 1 | 4, { acceptNode: (node) => (node.nodeType === 1 && (ignored(node) || (node as Element).classList.contains("aronia-hint")) ? 2 : 1) });
+  const shown = new Map<Element, boolean>();
+  const seen = (element: HTMLElement): boolean => {
+    let known = shown.get(element);
+    if (known === undefined) shown.set(element, (known = shows(element)));
+    return known;
+  };
   let last: Element | null = null;
   let broken = false;
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -94,7 +117,7 @@ export function fieldTexts(root: Element, ignored: (node: Node) => boolean): Fie
       continue;
     }
     const text = node as Text;
-    if (text.data.length === 0) continue;
+    if (text.data.length === 0 || (text.parentElement !== null && !seen(text.parentElement))) continue;
     const block = blockAround(text);
     const gap = broken || block !== last;
     broken = false;
@@ -183,14 +206,16 @@ export function selectedIn(fields: readonly FieldText[], range: Range): { field:
   return null;
 }
 
-/** The words, cut at a word where there are too many, with what stands on each side of them. */
+/** The words, cut at a word where there are too many, with what stands on each side of them: never half a character. */
 export function quoteOf(field: FieldText, from: number, to: number): { quote: string; before: string; after: string; to: number } {
-  let end = to;
-  if (end - from > QUOTE_LENGTH) {
-    const space = field.text.lastIndexOf(" ", from + QUOTE_LENGTH);
-    end = space > from ? space : from + QUOTE_LENGTH;
+  const { text } = field;
+  const start = characterAt(text, from);
+  let end = characterAt(text, to, true);
+  if (end - start > QUOTE_LENGTH) {
+    const space = text.lastIndexOf(" ", start + QUOTE_LENGTH);
+    end = space > start ? space : start + cutText(text.slice(start, end), QUOTE_LENGTH).length;
   }
-  return { quote: field.text.slice(from, end), before: field.text.slice(Math.max(0, from - QUOTE_CONTEXT), from), after: field.text.slice(end, end + QUOTE_CONTEXT), to: end };
+  return { quote: text.slice(start, end), before: cutText(text.slice(0, start), QUOTE_CONTEXT, true), after: cutText(text.slice(end), QUOTE_CONTEXT), to: end };
 }
 
 const plain = (text: string) => text.replace(MARKS, "").replace(/\s+/g, " ");
