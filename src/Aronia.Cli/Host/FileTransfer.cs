@@ -48,25 +48,48 @@ internal static class FileTransfer
 
     /// <summary>
     /// Saves a file response to <paramref name="path"/>: makes its folder, streams into a <c>.part</c> file beside it
-    /// and renames that over the path once whole. Returns the bytes saved.
+    /// and renames that over the path once whole. Returns the bytes saved. On Unix a new file is for this user only, and
+    /// one that was there keeps its mode.
     /// </summary>
     public static async Task<long> SaveAsync(CliContext context, Uri baseUrl, HttpResponseMessage response, string path, string what, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        UnixFileMode? mode = !OperatingSystem.IsWindows() && File.Exists(path) ? File.GetUnixFileMode(path) : null;
         var partial = $"{path}.{Guid.NewGuid():N}.part";
         try
         {
             long size;
-            await using (var file = File.Create(partial))
+            await using (var file = CreatePrivate(partial))
             {
                 size = await CopyAsync(context, baseUrl, response, file, what, cancellationToken).ConfigureAwait(false);
             }
+            KeepMode(partial, mode);
             File.Move(partial, path, overwrite: true);
             return size;
         }
         finally
         {
             File.Delete(partial);
+        }
+    }
+
+    /// <summary>Makes a new file that, on Unix, only this user may read: what is exported may be unpublished.</summary>
+    internal static FileStream CreatePrivate(string path)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+        return new FileStream(path, options);
+    }
+
+    /// <summary>Gives a written file the mode of the one it replaces, when there was one.</summary>
+    internal static void KeepMode(string written, UnixFileMode? mode)
+    {
+        if (mode is { } value && !OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(written, value);
         }
     }
 }

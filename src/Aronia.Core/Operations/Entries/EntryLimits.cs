@@ -387,17 +387,17 @@ internal static class EntryLimits
     /// policy the writes ask (<see cref="PlaceAsync"/>, <see cref="IOperationPolicy.AuthorizeEntries"/>). Null for an actor
     /// without a limited grant (its permissions then hold everywhere: nothing is read). A convenience for hiding what would
     /// be refused; every write is still checked. <paramref name="chains"/> keeps chains read for one request (a tree page's
-    /// siblings share theirs).
+    /// siblings share theirs). <paramref name="reads"/> keeps entries read for one request (a list's items share them).
     /// </summary>
     public static async ValueTask<EntryRights?> RightsAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct,
-        Dictionary<Guid, IReadOnlyList<Guid>>? chains = null)
+        Dictionary<Guid, IReadOnlyList<Guid>>? chains = null, ChainReads? reads = null)
     {
         if (!ctx.Actor.Limited)
         {
             return null;
         }
         var chain = new List<Guid> { loaded.Entry.Id };
-        var reads = new ChainReads(ctx);
+        reads ??= new ChainReads(ctx);
         if (await UpAsync(ctx, loaded, reads, ct).ConfigureAwait(false) is { } up)
         {
             chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct, chains, reads).ConfigureAwait(false));
@@ -409,7 +409,10 @@ internal static class EntryLimits
         var matchedItems = await MatchedWrites.MayChangeItemsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
         // A copy hangs where the original does, and is the actor's own (DuplicateEntryHandler); the invariant part asks the most.
         var copy = new EntryPlace(Guid.Empty, loaded.Entry.SiteId, loaded.Type.Key, [null], ctx.Actor.Id, [Guid.Empty, .. chain.Skip(1)]);
-        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems) { Duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite) };
+        // A source two visibility requirements hold can't be duplicated: an entry's own visibility names only one requirement.
+        var duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite)
+            && (await LayerVisibility.EffectiveAsync(ctx, loaded, ct, includeLastLive: true, reads).ConfigureAwait(false)).Requirements.Count <= 1;
+        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems) { Duplicate = duplicate };
     }
 
     /// <summary>

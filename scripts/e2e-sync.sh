@@ -100,10 +100,13 @@ api() {
 host() {
   local name="$1" port="$2" database="$3" environment="$4"
   shift 4
+  local -a token=()
+  [[ "$environment" == Development ]] && token=("Aronia__Authoring__DevelopmentToken=$TOKEN")
   (
     cd "$ROOT/samples/Example.Cms"
     exec env ASPNETCORE_ENVIRONMENT="$environment" \
       ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=$database" \
+      "${token[@]}" \
       Blobs__Root="$WORK/blobs-$name" Aronia__Media__StagingDirectory="$WORK/staging-$name" "$@" \
       dotnet bin/Debug/net10.0/Example.Cms.dll --urls "http://127.0.0.1:$port"
   ) >>"$WORK/$name.log" 2>&1 &

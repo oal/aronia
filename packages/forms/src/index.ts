@@ -10,8 +10,8 @@ export {
 } from "./body.js";
 export type { FormSubmissionBody, ParseSubmissionOptions } from "./body.js";
 
-export { isSameOriginPost, withParameter } from "./origin.js";
-export type { HeaderLookup } from "./origin.js";
+export { isSameOriginPost, sameOriginOf, withParameter } from "./origin.js";
+export type { HeaderLookup, SameOriginOptions } from "./origin.js";
 
 export {
   SENT_COOKIE, SENT_COOKIE_MAX_AGE, SENT_QUERY,

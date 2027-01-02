@@ -16,6 +16,9 @@ internal static class SearchSql
     /// <summary>The most matches a search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search), the newest: a word most documents have costs no more to rank.</summary>
     public const int MaxCandidates = SearchQuery.MaxRanked;
 
+    /// <summary>Test seam: runs after a stack search's batch of drafted documents is read and ranked.</summary>
+    internal static Action? AfterDraftBatch { get; set; }
+
     private static string Config(SqliteDb db, string locale) =>
         db.List("SELECT fts_config FROM locales WHERE code = $1", r => r.GetString(0), Sql.Text(locale)).FirstOrDefault() ?? SearchText.Simple;
 
@@ -87,11 +90,14 @@ internal static class SearchSql
         string?[] Key(int index) => [Sql.Id(pageHits[index].Entry), pageHits[index].Locale, pageHits[index].Site];
         var parameters = new Parameters();
         var keys = parameters.Add(Sql.TextRows(Enumerable.Range(0, pageHits.Count).Select(Key)));
+        // The hit past the page only says there is another: it needs no document, nor a snippet.
+        var shown = Math.Min(pageHits.Count, query.Limit);
+        var shownParameter = parameters.Add(Sql.Int(shown));
         var document = DocumentCutSql.Expression("d", "d.type", cut, p => parameters.Add(p));
         var found = new Dictionary<long, DocumentHit>();
         foreach (var (key, hit) in db.List(
             $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, k.key
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, CASE WHEN k.key < {shownParameter} THEN {document} END, k.key
             FROM json_each({keys}) k
             CROSS JOIN {documents} d ON d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
             ORDER BY k.key
@@ -108,8 +114,6 @@ internal static class SearchSql
         {
             return new DocumentPage(ranked, total) { MoreThanTotal = moreThan };
         }
-        // The hit past the page only says there is another: it needs no snippet.
-        var shown = Math.Min(pageHits.Count, query.Limit);
         var stamp = SearchSections.Stamp(query.Fields);
         var sources = new SnippetSource?[shown];
         var keptIndexes = new List<int>();
@@ -199,49 +203,83 @@ internal static class SearchSql
             }, p.ToArray());
     }
 
-    /// <summary>A stack's own documents, read as they are now: as many as the stack has, not the site.</summary>
+    /// <summary>
+    /// How many stack documents are read and ranked in one batch. It stays this size until the cap is reached: a batch
+    /// shrunk to the places left would read one document per query near the cap.
+    /// </summary>
+    internal const int DraftBatch = 1000;
+
+    /// <summary>
+    /// A stack's own documents, read as they are now, newest first in batches until the newest <see cref="MaxCandidates"/>
+    /// matching documents are found (one more for a counted search), so a stack with many drafts costs no more to rank
+    /// than the cap. Only the reader's visibility and the query's type and <c>where</c> admit a row before it is read.
+    /// </summary>
     private static List<Hit> Drafted(SqliteDb db, SearchQuery query, SearchTerms terms, string config)
     {
-        var p = new Parameters();
-        var where = query.Where is null ? "" : " AND " + QuerySql.CompileWhere(db, query.Where, query.Source, query.SiteId, p.All);
-        var read = db.List(
-            $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.head -> 'sys' ->> 'title', d.doc FROM stack_own_documents d
-            WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}{where}
-            """, r => (Entry: r.GetGuid(0), Site: r.GetText(1), Locale: r.GetString(2), Type: r.GetString(3), Visibility: r.GetString(4), Title: r.GetText(5), Document: r.GetBytes(6)), p.ToArray());
-        var parsed = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, SearchWeightedText Weighted, IReadOnlyList<SearchReference> References)>();
-        var targets = new HashSet<Guid>();
-        foreach (var row in read)
+        var cap = query.Count ? MaxCandidates + 1 : MaxCandidates;
+        var hits = new List<Hit>();
+        Guid? afterEntry = null;
+        string? afterSite = null;
+        while (hits.Count < cap)
         {
-            var weighted = SearchTexts.Title(row.Title);
-            IReadOnlyList<SearchReference> references = [];
-            try
+            var p = new Parameters();
+            var where = query.Where is null ? "" : " AND " + QuerySql.CompileWhere(db, query.Where, query.Source, query.SiteId, p.All);
+            var keyset = afterEntry is { } entry
+                ? $" AND (d.entry_id < {p.Add(Sql.Uuid(entry))} OR (d.entry_id = {p.Add(Sql.Uuid(entry))} AND coalesce(d.site_id, '') < {p.Add(Sql.Text(afterSite ?? ""))}))"
+                : "";
+            const int limit = DraftBatch;
+            var read = db.List(
+                $"""
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.head -> 'sys' ->> 'title', d.doc FROM stack_own_documents d
+                WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}{where}{keyset}
+                ORDER BY d.entry_id DESC, coalesce(d.site_id, '') DESC
+                LIMIT {p.Add(Sql.Int(limit))}
+                """, r => (Entry: r.GetGuid(0), Site: r.GetText(1), Locale: r.GetString(2), Type: r.GetString(3), Visibility: r.GetString(4), Title: r.GetText(5), Document: r.GetBytes(6)), p.ToArray());
+            if (read.Count == 0)
             {
-                using var document = JsonDocument.Parse(row.Document, SearchSections.Stored);
-                if (document.RootElement.ValueKind == JsonValueKind.Object)
+                break;
+            }
+            var last = read[^1];
+            afterEntry = last.Entry;
+            afterSite = last.Site ?? "";
+            var parsed = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, SearchWeightedText Weighted, IReadOnlyList<SearchReference> References)>();
+            var targets = new HashSet<Guid>();
+            foreach (var row in read)
+            {
+                var weighted = SearchTexts.Title(row.Title);
+                IReadOnlyList<SearchReference> references = [];
+                try
                 {
-                    (weighted, references) = SearchTexts.CollectWeightedWithReferences(document.RootElement, query.Fields, row.Type);
+                    using var document = JsonDocument.Parse(row.Document, SearchSections.Stored);
+                    if (document.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        (weighted, references) = SearchTexts.CollectWeightedWithReferences(document.RootElement, query.Fields, row.Type);
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Too deep for the reader: still found by its title (from the head), as the indexer does.
+                }
+                foreach (var reference in references)
+                {
+                    targets.Add(reference.Target);
+                }
+                parsed.Add((row.Entry, row.Site, row.Locale, row.Type, row.Visibility, weighted, references));
+            }
+            var titles = PublishedTitles(db, targets);
+            foreach (var row in parsed)
+            {
+                var resolved = ReferencedTitles.Resolve(row.Entry, row.References, row.Site, row.Locale, row.Visibility, query.Fields, titles);
+                var (vector, words) = Vectors(SearchTexts.WithReferencedTitles(row.Weighted, resolved), config);
+                if (terms.Rank(vector, words) is { } rank)
+                {
+                    hits.Add(new Hit(row.Entry, row.Site, row.Locale, true, rank));
                 }
             }
-            catch (JsonException)
+            AfterDraftBatch?.Invoke();
+            if (read.Count < DraftBatch)
             {
-                // Too deep for the reader: still found by its title (from the head), as the indexer does.
-            }
-            foreach (var reference in references)
-            {
-                targets.Add(reference.Target);
-            }
-            parsed.Add((row.Entry, row.Site, row.Locale, row.Type, row.Visibility, weighted, references));
-        }
-        var titles = PublishedTitles(db, targets);
-        var hits = new List<Hit>();
-        foreach (var row in parsed)
-        {
-            var resolved = ReferencedTitles.Resolve(row.Entry, row.References, row.Site, row.Locale, row.Visibility, query.Fields, titles);
-            var (vector, words) = Vectors(SearchTexts.WithReferencedTitles(row.Weighted, resolved), config);
-            if (terms.Rank(vector, words) is { } rank)
-            {
-                hits.Add(new Hit(row.Entry, row.Site, row.Locale, true, rank));
+                break;
             }
         }
         return hits;

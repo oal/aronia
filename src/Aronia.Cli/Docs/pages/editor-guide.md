@@ -42,21 +42,21 @@ The admin window has three fixed regions:
 > 2. **Edits go to.** Chooses whether your edits save to the shared draft or to a request.
 > 3. **Site tab.** Holds the quick search box and the site's page tree.
 
-`/admin` opens the site's home page. On your first visit, the panel opens to **Today**. After that, it remembers your last tab and whether the panel was open or collapsed. Below 1180 px width and on phones, the panel overlays the page until you select an item.
+`/admin` opens the first page you can read. On your first visit, the panel opens to **Today**. After that, it remembers your last tab and whether the panel was open or collapsed. Below 1180 px width and on phones, the panel overlays the page until you select an item.
 
 Navigation shows only sections your role can access:
 
 - **Assistant** appears when [the assistant](/docs/editor-guide/assistant) is enabled.
 - [Forms](/docs/topics/forms) appears when the forms package is installed.
 - [Statistics](/docs/editor-guide/statistics) appears when the statistics module is enabled.
-- [People](/docs/editor-guide/people) requires the `users.manage` or `tokens.manage` permission.
+- [People](/docs/editor-guide/people) requires the [`users.manage` or `tokens.manage`](/docs/ref/permissions#permissions) permission.
 - [System](/docs/editor-guide/system) requires `webhooks.manage`, `jobs.run`, `handlers.manage`, or `audit.read`.
 
 Press `F6` to cycle focus between the panel, stage, bottom bar, and open field drawer, or `Shift+F6` to move backward.
 
 ### Find anything
 
-The search box at the top of the **Site** tab searches pages, entries, requests, people, and sections. Press `Ctrl+K`, or `⌘K` on macOS, from anywhere to focus it.
+The search box at the top of the **Site** tab searches pages, entries, requests, people, and sections. Press `Ctrl+K`, or `⌘K` on macOS, to focus it. Inside a rich-text field, the shortcut opens the link picker instead, and inside a dialog it stays scoped to that dialog.
 
 - Title matches rank above body matches. Press Enter to open the top result.
 - Paste a path or full URL to jump straight to that page.
@@ -90,7 +90,7 @@ When a request you are working in is scheduled or published, your tab returns to
 
 ## Several sites
 
-When a host serves [multiple sites](/docs/topics/sites), the switcher in the **Site** tab lists each site by its localized label, host, or ID. If you have access to more than one site, **All sites** also appears. The admin remembers your selection per browser tab.
+When a host serves [multiple sites](/docs/topics/sites), the switcher in the **Site** tab lists each site by its localized label, host, or ID. If you have access to more than one site, **All sites** also appears. The admin remembers your selection per browser tab. A new tab opens on the last site you used on this device, or on **All sites** if you have access to more than one site.
 
 Each site shows its favicon from `/favicon.ico`. If that file is missing, it falls back to `/favicon.svg` or the site's initials on a colored badge.
 
@@ -121,30 +121,19 @@ Click your avatar at the bottom of the panel to open **Settings** or **Sign out*
 
 ## Languages and accessibility
 
-The admin interface, sign-in pages, and approval pages ship in English (`en`), Norwegian Bokmål (`nb`), Danish (`da`), Swedish (`sv`), German (`de`), and French (`fr`). They are tested against WCAG 2.2 AA. Choose your language in **Settings**.
-
-## For developers
-
-Add the admin to an ASP.NET Core host with `cms.AddAdmin()` from `Aronia.Admin`. It uses the same [Authoring API](/docs/topics/apis) as the [CLI](/docs/ref/cli) and [MCP](/docs/topics/agents). Previews read through the Query API under a preview token. Every action runs through the same permissions, validation, and approval rules. For desktop developer tooling over the same API, see [Aronia DevTools](/docs/ref/devtools).
-
-For the developer details behind what editors see, read these references:
-
-- [Field types](/docs/ref/field-types) for form attributes, computed properties, and label files.
-- [Live preview and click-to-edit](/docs/topics/preview) for the preview stream, stega marks, and comparison colors.
-- [Authoring API](/docs/ref/authoring-api#presence-and-live-stream) for presence, the live stream, and edit leases.
-- [Configuration](/docs/ref/configuration#platform-surfaces) for `Aronia:Live`, `Aronia:Leases`, and `Aronia:History`.
+The admin interface, sign-in pages, and approval pages ship in English (`en`), Norwegian Bokmål (`nb`), Danish (`da`), Swedish (`sv`), German (`de`), and French (`fr`). They are checked against WCAG 2.2 AA in English and Norwegian, in both light and dark themes. Choose your language in **Settings**.
 
 ## In this section
 
 - [Pages and entries](/docs/editor-guide/content): Find, make, move, unpublish, and delete pages and entries, and look after redirects.
 - [The entry editor](/docs/editor-guide/editor): Edit on the page or in a form from your content model, then publish, schedule, or ask for approval. With write mode, autosave, history, live presence, field claims, and edit leases.
+- [Editing together](/docs/editor-guide/together): Presence, field claims, live updates, and edit leases for concurrent editing by people and agents.
 - [Browse and edit on the page](/docs/editor-guide/preview): Browse the site as it will be, and edit text, images, links, and lists directly on the page.
 - [Requests and review](/docs/editor-guide/review): Request approval, review what a request changes, compare the pages before and after, and approve, publish, or schedule it.
 - [The assistant](/docs/editor-guide/assistant): Request edits in plain language, point to elements on the page, and review the assistant's changes in a request.
 - [The media library](/docs/editor-guide/media): Upload assets, manage alt text and focal points, and check where each asset is used.
 - [People](/docs/editor-guide/people): Inviting teammates, roles, connected apps, recovery links, and disabling or removing accounts.
-- [System](/docs/editor-guide/system): Webhooks and delivery logs, background jobs, parked event-handler failures, events, and sites.
 - [Statistics](/docs/editor-guide/statistics): How to read views, searches, bot fetches, and findings to act on in the admin.
-- [Editing together](/docs/editor-guide/together): Presence, field claims, live updates, and edit leases for concurrent editing by people and agents.
+- [System](/docs/editor-guide/system): Webhooks and delivery logs, background jobs, parked event-handler failures, events, and sites.
 
 Source: https://getaronia.com/docs/editor-guide

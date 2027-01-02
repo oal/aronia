@@ -47,7 +47,7 @@ Front ends often deploy independently from the CMS host. Aronia models schema ch
 | Retire a field or type | `retire` | Add `[Retired]`. Existing data stays readable, deprecated, and read-only, and retired fields do not block publishing. See [Retiring and pruning](/docs/topics/schema-migrations#retiring-and-pruning). |
 | Remove a field or type from code | `prune` | **Destructive** when stored values exist. Drops stored values from drafts and published documents, while immutable versions keep history. See [Retiring and pruning](/docs/topics/schema-migrations#retiring-and-pruning). |
 | Convert `invariant` to `localized` | `localize` | Non-destructive. When the type gains its first localized field, Aronia creates per-locale variants (`createVariants`) from the invariant values. On a type that already has variants, the field reads the invariant value until a variant sets its own. |
-| Turn on `[Matched]`, or an item's `[Invariant]`, on a field in use | `unsupported` | Refused while existing languages may differ. Put `[Matched]` on a new field and move the content there. Turning either off is a safe `alterField` step. |
+| Turn on `[Matched]`, or an item's `[Invariant]`, on a field in use | `alterField` | Refused while the languages of any entry differ in items, order, or invariant values. The plan names the entries to align. See [Matching a list in use](/docs/topics/schema-migrations#matching-a-list-in-use). Making a field localized and `[Matched]` in the same deploy is `unsupported`. Turning either off is a safe `alterField` step. |
 | Tighten a constraint or narrow allowed values | `alterField` | Non-destructive. Lists published entries breaking the new rules in `affected` and `affectedCount`. They stay live but cannot republish until fixed. See [Tightening constraints](/docs/topics/schema-migrations#tightening-constraints). |
 | Change field kind or `localized` to `invariant` | Expand, migrate, and contract | Add the new field, backfill with a `ContentMigration<T>`, retire the old field, then prune once consumers migrate. Changing the field in place produces an `unsupported` step, including inside a component or plain object. |
 | Change a route pattern | `route` | Recomputes live routes through the publishing pipeline and records automatic redirects from old URLs. Refused on collision (`routeTaken`), reserved address (`addressReserved`), or `breaksScheduled` if a scheduled changeset's page would collide, land at a reserved address, or lack a needed value. |
@@ -106,6 +106,27 @@ Renaming a property without `[RenamedFrom]` produces an `addField` for the new k
 ### Tightening constraints
 
 Tightening `[Range]`, `[MaxLength]`, or `[Unique]`, or allowing fewer enum members, component types, reference targets, or rich-text nodes and marks, is non-destructive. Published entries breaking the new rules stay live and unchanged, but publishing the part of the entry holding that value fails with `fieldInvalid` until you change or remove it. Values in or inside a retired field are neither listed nor refused. Moving, unpublishing, and deleting still work. Removing an enum member, component type, or target is consumer-breaking.
+
+### Matching a list in use
+
+A [matched list](/docs/topics/content-model#matched-lists) has the same items in every language. Before you turn `[Matched]` on for a list that already has content, align the languages of the entries where they differ. The host refuses to start with the new model until they agree, so align them while the old model runs.
+
+1. Add `[Matched]` in a branch and run [`dotnet MySite.Cms.dll schema check`](/docs/how-to/check-before-deploy) with that build against the database. The refusal gives the number of entries that differ and names the first ones. For each it says where the languages differ: published, in the shared drafts, or in a changeset. It also names deleted entries. Restore such an entry, align it, and delete it again.
+2. On the running site, align each entry from the language whose items and order you want to keep:
+
+   ```http
+   POST /entries/{entry}/align-list
+   { "field": "inputs", "from": "en", "target": "shared" }
+   ```
+
+   Items that only other languages have are put after them. Each language keeps its own texts, and an item that is new in a language has empty texts there.
+
+   If you also mark an item field `[Invariant]`, the running model doesn't know it yet, and aligning leaves its values as they are. Write the same value in every language yourself.
+3. Write the texts that are missing, and publish the entry. If a language can't publish because a new item lacks a required text, write the text or remove the item from every language.
+4. If the check named a changeset, align the entry there too, with `changeset` in place of `target`. Do this after you publish the shared drafts.
+5. Run the check again. When it passes, deploy the model with `[Matched]`.
+
+`entries.alignList` writes drafts only. It saves a version of each language it changes, and `checkpoints` in the result names them. To bring back what a language had, send its version to `entries.restoreVersion`. The operation has no `undo`.
 
 ### Retired fields that are still needed
 

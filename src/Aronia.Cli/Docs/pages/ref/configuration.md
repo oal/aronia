@@ -33,8 +33,9 @@ Failures are gathered into one `AroniaStartupException`, one failure per line na
 | `Aronia:Plans:ChunkSize` | `100` | Steps per transaction during a chunked plan run. |
 | `Aronia:Plans:MaxUnfinishedRuns` | `5` | Maximum queued and running plan runs per actor. |
 | `Aronia:Plans:CheckStepLimit` | `50000` | Maximum steps `plans.check` accepts in one plan. |
-| `Aronia:Plans:MaxRequestBytes`, `Aronia:Sync:MaxRequestBytes` | `30 MB`, `30 MB` | Maximum request body of `plans.apply`, `plans.check` and `sync.push`. |
+| `Aronia:Plans:MaxRequestBytes`, `Aronia:Sync:MaxRequestBytes` | `30,000,000 bytes`, `30,000,000 bytes` | Maximum request body of `plans.apply`, `plans.check` and `sync.push`. |
 | `Aronia:Health:MaxOutboxLag` | `00:10:00` | Maximum age of an event consumer's oldest pending event before `/health/ready` reports `unhealthy` and names the non-advisory (critical) lagging consumers. Advisory-only lag reports `degraded` instead and keeps `/health/ready` ready; when both advisory and non-advisory consumers lag, the host is unhealthy and the advisory consumers are not named in that result. |
+| `Aronia:JitProfile` | `aronia/jit` in the platform's local application data folder (`~/.local/share/aronia/jit` on Linux) | Folder for the runtime's multi-core JIT profile. `0`, `false`, or `off` turns it off. `ARONIA_JIT_PROFILE` overrides it, even when empty; `1`, `true`, `on`, or an empty value uses the default. Tests, `schema check`, and native AOT hosts don't start it. Relative paths use the working directory; `~` isn't expanded. |
 
 ### PostgreSQL storage options
 
@@ -177,6 +178,7 @@ All configured limits on a grant apply together, and limited grants confer only 
 | --- | --- | --- |
 | `Aronia:ForwardedHeaders:KnownProxies` | `[]` | Exact IP addresses of trusted reverse proxies allowed to supply `X-Forwarded-For` and `X-Forwarded-Proto`. |
 | `Aronia:ForwardedHeaders:KnownNetworks` | `[]` | Trusted proxy CIDR ranges (for example `10.0.2.0/24` or `172.20.0.0/14`). |
+| `Aronia:ForwardedHeaders:ForwardHost` | `false` | Also apply `X-Forwarded-Host` from the trusted proxies. Turn it on only when every proxy overwrites that header with the public host. |
 | `Aronia:RateLimits:Enabled` | `false` in `development`, `true` elsewhere | Enable per-actor, per-client, and per-network rate limiting. |
 | `Aronia:RateLimits:Window` | `00:01:00` | Fixed rate-limit window duration. |
 | `Aronia:RateLimits:ExemptLoopback` | `true` in `development`, `false` elsewhere | Exempt direct loopback calls (requests with unapplied forwarding headers are never exempt). |
@@ -194,9 +196,9 @@ Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10
 Aronia__ForwardedHeaders__KnownNetworks__0=172.20.0.0/14
 ```
 
-With either list set, the host applies `X-Forwarded-For` and `X-Forwarded-Proto` only from those addresses. An entry that isn't an IP address or CIDR network fails the startup configuration report. Do not use `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, which trusts forwarding headers from any caller. [Deploy Aronia to production](/docs/how-to/deploy#3-trust-your-reverse-proxy) covers proxy setup.
+With either list set, the host applies `X-Forwarded-For` and `X-Forwarded-Proto` only from those addresses, and `X-Forwarded-Host` too only with `ForwardHost` on (default off: a proxy that passes a client's header through would let the client choose the host name). An entry that isn't an IP address or CIDR network fails the startup configuration report. Do not use `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, which trusts forwarding headers from any caller. [Deploy Aronia to production](/docs/how-to/deploy#3-trust-your-reverse-proxy) covers proxy setup.
 
-Outside development, the first request carrying an unapplied `X-Forwarded-For`, `X-Forwarded-Proto`, or `Forwarded` header logs one warning naming the sender's address and `Aronia:ForwardedHeaders:KnownProxies` with an example. This runs on every endpoint, whether or not rate limits are enabled, and is not repeated, so a visitor can't fill the log. A request from a known proxy has its headers applied and removed, so it logs nothing. Development hosts log no warning.
+Outside development, the first request carrying an unapplied `X-Forwarded-For`, `X-Forwarded-Proto`, `Forwarded`, or `X-Forwarded-Host` (only when `ForwardHost` is on) header logs one warning naming the sender's address and `Aronia:ForwardedHeaders:KnownProxies` with an example. This runs on every endpoint, whether or not rate limits are enabled, and is not repeated, so a visitor can't fill the log. A request from a known proxy has its headers applied and removed, so it logs nothing; `X-Forwarded-Host` is ignored silently unless `ForwardHost` is on. Development hosts log no warning.
 
 A loopback request that still carries `X-Forwarded-For` or `Forwarded` is never exempt from rate limits. When the limiter first refuses an anonymous Query API reader, the host logs one warning naming the address and how to fix a front end's server-side rendering: add its CIDR range to `Aronia:RateLimits:ExemptNetworks`, or give it a read token. The warning isn't repeated. Invalid `ExemptNetworks` entries and non-positive `Window`, `MaxKeys`, `OverflowBuckets`, or `PrefixFactor` values are reported at startup (a per-policy limit at or below zero means no limit).
 
@@ -240,7 +242,7 @@ Default request limits per window (`Aronia:RateLimits:Window`). Override any pol
 | `Aronia:Query:CursorKey` | `null` | Used as the HMAC-SHA256 key that signs pagination cursors (any string). When unset, a random key is generated once and shared by all replicas. When set explicitly, configure the same value on every replica. |
 | `Aronia:Query:PrivateSites` | `[]` | Site IDs that require a read token (`arr_…`) on the [Query API](/docs/ref/query-api). |
 | `Aronia:Query:BatchConcurrency`, `Aronia:Query:OverlayLimit`, `Aronia:Query:TreeBudget` | `4`, `200`, `2000` | Concurrency for batched sub-queries, max overlapping entries merged in preview stacks, and hidden-page scan budget in trees. |
-| `Aronia:Query:PreviewStreamsPerToken`, `Aronia:Query:PreviewStreams` | `4`, `200` | SSE `/preview/stream` connection limits per token and per replica. |
+| `Aronia:Query:PreviewStreamsPerToken`, `Aronia:Query:PreviewStreamsPerPerson`, `Aronia:Query:PreviewStreams` | `4`, `20`, `200` | SSE `/preview/stream` connection limits per token, per person and per replica. |
 | `Aronia:Cache:TagHeader` | `"Cache-Tag"` | Response header containing cache tags (for example `Surrogate-Key` for Fastly). |
 | `Aronia:Cache:MaxTags` | `200` | Maximum tags per response before collapsing to `s:{site}` and `x:{site}`. |
 | `Aronia:Cache:SharedMaxAge`, `Aronia:Cache:StaleWhileRevalidate` | `60`, `300` | `s-maxage` and `stale-while-revalidate` seconds for public Query API responses. |
@@ -318,7 +320,7 @@ On every host, publishing purges the pages that read changed content, typically 
 
 | Section | Key settings & defaults |
 | --- | --- |
-| `Aronia:Admin` | `Origin` sets the origin where people open the admin (defaults to the origin of `Identity:Issuer`, or the request origin when unset). Previews use each site's `Aronia:Sites:{site}:PreviewUrl`; setting the removed `Aronia:Admin:PreviewUrl` stops the host at startup. |
+| `Aronia:Admin` | `Origin` sets the [origin where people open the admin](/docs/how-to/cms-hostname) (defaults to the origin of `Identity:Issuer`, or the request origin when unset). Previews use each site's `Aronia:Sites:{site}:PreviewUrl`; setting the removed `Aronia:Admin:PreviewUrl` stops the host at startup. |
 | `Aronia:Mcp` | `Instructions` appends extra guidance to MCP server instructions. `SessionIdleTimeout` (`00:30:00`) ends idle sessions, and `MaxSessionsPerPerson` (`50`) limits each person's sessions per replica (see [Sessions](/docs/ref/mcp-tools#sessions)). Preview links come from each site's preview address; setting the removed `Aronia:Mcp:PreviewUrl` stops the host at startup. |
 | `Aronia:Jobs` | `Enabled` (`true`), `Interval` (`15s`), `Lease` (`1m`), `MaxConcurrent` (`4`). |
 | `Aronia:EventHandlers` | `Enabled` (`true`), `Interval` (`5s`), `BatchSize` (`100`), `SlowAfter` (`5s`). |
@@ -328,7 +330,7 @@ On every host, publishing purges the pages that read changed content, typically 
 | `Aronia:Sync` | `PushFrom` lists environments that can push here, by name or database ID. Required for non-development senders; with it empty, `development` senders are still accepted. `Sources:{name}:{Url, Token, ReadToken, AllowPrivateNetworks}` (private or loopback addresses need `AllowPrivateNetworks` outside `development`), `PageSize` (`100`, max `500`), `RequireScrub` (`true` outside `development`), `Timeout` (`30s`), `MaxResponseBytes` (`64 MiB`; larger pages fail the step). |
 | `Aronia:Retention` | `DraftEvents` (`90d`), `DraftCheckpoints` (`90d`), `WebhookDeliveries` (`30d`), `JobRuns` (`30d`), `Runs` (`30d`: finished runs of long operations, such as applied plans). |
 | `Aronia:History` | `AutosaveInterval` (`10m`; `0` disables autosave checkpoints). |
-| `Aronia:Live` | `Aronia:Live:Enabled` (`true`), `Aronia:Live:StreamsPerToken` (`4`), `Aronia:Live:Streams` (`200`), `Aronia:Live:PresenceInterval` (`15s`), `Aronia:Live:PresenceLifetime` (`45s`), `Aronia:Live:AgentPresence` (`60s`). `StreamsPerToken` and `Streams` must be at least 1, `PresenceInterval` and `AgentPresence` positive, and `PresenceLifetime` at least `PresenceInterval`. `Enabled: false` turns off presence and the live stream; field claims stay on. |
+| `Aronia:Live` | `Aronia:Live:Enabled` (`true`), `Aronia:Live:StreamsPerToken` (`4`), `Aronia:Live:StreamsPerPerson` (`20`), `Aronia:Live:Streams` (`200`), `Aronia:Live:PresenceInterval` (`15s`), `Aronia:Live:PresenceLifetime` (`45s`), `Aronia:Live:AgentPresence` (`60s`). `StreamsPerToken`, `StreamsPerPerson` and `Streams` must be at least 1, `PresenceInterval` and `AgentPresence` positive, and `PresenceLifetime` at least `PresenceInterval`. `Enabled: false` turns off presence and the live stream; field claims stay on. |
 | `Aronia:Leases` | `Aronia:Leases:RenewInterval` (`30s`), `Aronia:Leases:Lifetime` (`2m`), `Aronia:Leases:Blocking` (`false`, advisory by default). Field claims use the same renewal interval and lifetime. |
 | `Aronia:RichText` | `MaxNodes` (`50000` rich-text nodes per entry part). |
 
@@ -478,7 +480,7 @@ Read by `Aronia.Forms` (`AddForms()`) and `Aronia.Forms.Razor` (`AddRazorForms()
 >
 > Any `preview` property from older files is ignored.
 
-`dev` configures `dotnet aronia dev`. The Aspire AppHost reads `webPort` and `storage` from it too:
+`dev` configures `dotnet aronia dev`. The [Aspire AppHost](/docs/how-to/aspire) reads `webPort` and `storage` from it too:
 
 | Key | Default | Purpose |
 | --- | --- | --- |

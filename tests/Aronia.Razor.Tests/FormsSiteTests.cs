@@ -431,6 +431,13 @@ public sealed class FormsSiteTests
         var site = await host.GetAsync(Submit, HttpMethod.Post, new StringContent(Body().ToJsonString(), Encoding.UTF8, "application/json"),
             ("Sec-Fetch-Site", "same-site"), ("Origin", Www));
         Assert.Equal(HttpStatusCode.Forbidden, site.Status);
+        // An untrusted X-Forwarded-Host never makes another origin the site's own, and the scheme is compared too.
+        var spoofed = await host.GetAsync(Submit, HttpMethod.Post, new StringContent(Body().ToJsonString(), Encoding.UTF8, "application/json"),
+            ("Origin", "https://evil.example.net"), ("X-Forwarded-Host", "evil.example.net"));
+        Assert.Equal(HttpStatusCode.Forbidden, spoofed.Status);
+        var scheme = await host.GetAsync(Submit, HttpMethod.Post, new StringContent(Body().ToJsonString(), Encoding.UTF8, "application/json"),
+            ("Origin", "http://www.example.com"));
+        Assert.Equal(HttpStatusCode.Forbidden, scheme.Status);
         Assert.Equal(0, await SubmissionsAsync(host));
 
         // A made-up X-Forwarded-For doesn't change whom the post counts against.
@@ -450,6 +457,56 @@ public sealed class FormsSiteTests
         Assert.Equal("""{"status":"retry"}""", second.Text);
         Assert.DoesNotContain("203.0.113.50", second.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("198.51.100.2", second.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_forwarded_public_host_counts_only_from_a_known_proxy()
+    {
+        async Task<Reply> PostAsync(AroniaTestHost host, string url, string origin, string forwardedHost)
+        {
+            var content = new StringContent(Body().ToJsonString(), Encoding.UTF8, "application/json");
+            return await host.GetAsync(url, HttpMethod.Post, content,
+                ("Origin", origin), ("X-Forwarded-Host", forwardedHost), ("X-Forwarded-Proto", "https"));
+        }
+
+        // Without a trusted proxy the request URL stays the internal one, so neither a spoofed nor a public host passes.
+        await using var untrusted = await StartAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(untrusted, "http://internal.example/__aronia/form", "https://evil.example.net", "evil.example.net")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(untrusted, "http://internal.example/__aronia/form", Www, "www.example.com")).Status);
+        Assert.Equal(0, await SubmissionsAsync(untrusted));
+
+        // A known proxy's X-Forwarded-Host is ignored until ForwardHost is on.
+        await using var known = await StartAsync(extra: new Dictionary<string, string?>
+        {
+            ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(known, "http://internal.example/__aronia/form", Www, "www.example.com")).Status);
+        Assert.Equal(0, await SubmissionsAsync(known));
+
+        // With ForwardHost on, the known proxy's X-Forwarded-Host and X-Forwarded-Proto give the request its public origin.
+        await using var trusted = await StartAsync(extra: new Dictionary<string, string?>
+        {
+            ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1",
+            ["Aronia:ForwardedHeaders:ForwardHost"] = "true",
+        });
+        var accepted = await PostAsync(trusted, "http://internal.example/__aronia/form", Www, "www.example.com");
+        Assert.Equal(HttpStatusCode.OK, accepted.Status);
+        Assert.Equal(1, await SubmissionsAsync(trusted));
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(trusted, "http://internal.example/__aronia/form", "https://evil.example.net", "www.example.com")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(trusted, "http://internal.example/__aronia/form", "http://www.example.com", "www.example.com")).Status);
+
+        // Preview's entry reads the same public origin.
+        var token = (string)(await trusted.SendAsync("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Json["secret"]!;
+        var form = () => new FormUrlEncodedContent([new("token", token), new("path", "/en/contact")]);
+        var enter = await trusted.GetAsync("http://internal.example/__aronia/preview", HttpMethod.Post, form(),
+            ("Origin", Www), ("X-Forwarded-Host", "www.example.com"), ("X-Forwarded-Proto", "https"));
+        Assert.Equal(HttpStatusCode.SeeOther, enter.Status);
+        var spoofedEnter = await trusted.GetAsync("http://internal.example/__aronia/preview", HttpMethod.Post, form(),
+            ("Origin", "https://evil.example.net"), ("X-Forwarded-Host", "www.example.com"), ("X-Forwarded-Proto", "https"));
+        Assert.Equal(HttpStatusCode.Forbidden, spoofedEnter.Status);
+        var untrustedEnter = await untrusted.GetAsync("http://internal.example/__aronia/preview", HttpMethod.Post, form(),
+            ("Origin", Www), ("X-Forwarded-Host", "www.example.com"), ("X-Forwarded-Proto", "https"));
+        Assert.Equal(HttpStatusCode.Forbidden, untrustedEnter.Status);
     }
 
     [Fact]

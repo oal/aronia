@@ -31,7 +31,7 @@ The steps for each framework are in [Render a site with Astro](/docs/how-to/astr
 
 ## Time limits
 
-Every page view in Astro, TanStack Start, and Razor shares a single request deadline (10 seconds by default). This budget covers site lookup, route resolution, page and component reads, and any error-page reads, including all retries. Configure it with `deadlineMs` (`aroniaMiddleware`, `aroniaHandler`, `loadPage`/`withRequest`, or `withDeadline`) in JavaScript, or `RazorSiteOptions.PageTimeout` in Razor. Pass `0` to disable it.
+Every page view in Astro, TanStack Start, and Razor shares a single request deadline (10 seconds by default). This budget covers site lookup, route resolution, page and component reads, and any error-page reads, including all retries. Configure it with [`deadlineMs`](/docs/ref/js/client#createclient-options) (`aroniaMiddleware`, `aroniaHandler`, `loadPage`/`withRequest`, or `withDeadline`) in JavaScript, or `RazorSiteOptions.PageTimeout` in Razor. Pass `0` to disable it.
 
 ### When a deadline expires
 
@@ -49,7 +49,7 @@ One visitor hitting their deadline does not abort a shared in-flight read for ot
 
 Static builds, codegen, preview routes and streams, statistics, and change feeds are not page views and have no deadline.
 
-Astro and TanStack Start always invoke the `visitor` hook, even when a preview cookie is present (valid previews still read the token's stack, while rejected tokens fall back to the hook's visitor). Razor skips `VisitorGroups` on valid previews. In all three frameworks, requests with a preview cookie are never cached publicly (`private, no-store` for valid previews, at least `private, max-age=0` otherwise).
+Astro and TanStack Start always invoke the [`visitor` hook](/docs/how-to/restrict-content#pass-the-visitor-s-groups-from-your-front-end), even when a preview cookie is present (valid previews still read the token's stack, while rejected tokens fall back to the hook's visitor). Razor skips `VisitorGroups` on valid previews. In all three frameworks, requests with a preview cookie are never cached publicly (`private, no-store` for valid previews, at least `private, max-age=0` otherwise).
 
 If the visitor hook throws, the server returns `500` with `no-store` and security headers rather than a cached public page (using the site's error page in Astro and Razor, and a short built-in page in TanStack Start). Hook execution time counts toward the deadline, though the hook itself is not aborted. See [JavaScript packages reference](/docs/ref/js/client#createclient-options) for client options.
 
@@ -69,7 +69,7 @@ Any server-rendering framework can use the framework-agnostic packages directly:
 | `@aronia-cms/react` | Provides React components for any React framework. |
 | `@aronia-cms/forms` | The framework-free contract of `POST /__aronia/form` and React and Astro components that draw the forms editors build; see [Add a contact form](/docs/how-to/contact-form). |
 
-Wire them as the adapters do: run `handlePreviewRequest` and the revalidation handler first, read through a client bound to the request's preview token and a tag collector, and copy the tags to the response's `Cache-Tag` header. When you wire `createTagCache` and `handleRevalidate` yourself, call `forgetReads()` from `@aronia-cms/client` in the `purge` callback before `cache.purge(tags)`, so a page rendered after the webhook does not join a read that began before it. The [JavaScript packages reference](/docs/ref/js) lists every export.
+Preview and revalidation run before page rendering. Preview requests answer their own routes, and a purge clears in-flight reads so the cache never stores a render built on stale data. See the [JavaScript packages reference](/docs/ref/js) for `handlePreviewRequest`, the revalidation handler, and the page cache.
 
 ## The host on its own
 

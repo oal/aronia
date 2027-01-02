@@ -107,7 +107,7 @@ Both follow these rules, and so does Razor unless [its section](#requests) says 
   a failed `fetch`, is logged on the server and thrown as a copy without details. Other errors pass as they are. Development shows the original.
 - **The page shell** (menus and settings around every page) is read beside the page, never as side queries on `resolve`. Its locale is the route's, not the entry's, because a
   fallback page belongs to the address's locale. A redirect that never used the shell doesn't carry its tags.
-- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says that the post comes from the site itself, so another site can't put a browser into a preview of its choosing. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
+- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says that the post comes from the site itself (the same scheme, host and port), so another site can't put a browser into a preview of its choosing. Behind a proxy the public origin comes from the request URL (`Aronia:ForwardedHeaders` on Razor, Astro's `security.allowedDomains`) or `publicOrigins`; `X-Forwarded-Host` is never trusted directly. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
 
 **Astro's own**
 
@@ -478,12 +478,10 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 
 ### Images in a preview
 
-An asset that isn't published has no public URL, and an `<img>` carries no token. So a read with a preview token gives each asset URL a **grant**: the token's id, an expiry, the file's hash and the focal point, with a MAC over them and the asset's id.
+An unpublished asset has no public URL, and an `<img>` carries no token. So a read with a preview token gives each asset URL a **grant**, with a MAC over the asset, the token and its expiry, the file's hash and the focal point.
 
-- The key is derived from `Aronia:Media:SigningKey` for this use only.
-- The endpoint checks the MAC, the expiry and that the token still works. Then it serves the file the grant names, under the same transform policy, as `private, no-store`. Anything changed or used for another asset is `not_found`.
-- The grant is a bearer capability for one file until the token ends, like the preview link itself.
-- Published reads carry none. The image helpers append to the URL, so they keep it without knowing.
+- The grant works for that asset's file until the token ends or the preview no longer has it as the asset's (draft discarded, file replaced). Any other is `not_found`. An asset without references is still in the preview.
+- Transforms follow the published policy. Answers are `private, no-store`.
 
 ## Caching and revalidation
 
@@ -513,21 +511,19 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 ## Structured data
 
-Every page has its schema.org data as one JSON-LD graph in the head, from read and template. **The content model says nothing about schema.org**: a mapping in the CMS drifts from what the page shows.
+One JSON-LD graph per page; the model says nothing of schema.org.
 
-- `WebSite`, `WebPage`, breadcrumbs, `organization` if given (string `url`/`logo`/`image` made absolute on origin), template nodes; see `tests/fixtures/jsonld/cases.json`.
-- **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, its properties winning.
-- **Breadcrumbs**: the root is `siteName` when set, and the last item is the entry's title; `WebPage.name` is the page's title.
-- **Empty values are left out** at any depth.
-- Only what the page shows belongs in it, so a date comes from content, not `sys`.
-- No graph without an absolute URL. It has no stega marks and no value can end its script.
+- Order: `organization` if given (`url`/`logo`/`image` absolute), `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page title), template then component nodes.
+- **Component view nodes follow document order**: a view's nodes, its nested views in render order, then siblings; unrendered views add nothing. Razor does this; React, Astro and TanStack Start require `componentJsonLd`/`richTextComponentJsonLd` in the template for each field and conditional view.
+- The template's first node gets `mainEntityOfPage`; component views' never. Nodes with the same `@id` merge, later wins.
+- **Empty values are left out** at any depth; fields need no conditions. Only the page's content, not `sys`, gives dates. No graph without an absolute URL; no stega marks or script-ending values.
 
 ## SEO and i18n helpers
 
 - **Absolute URLs come from the site's origin**, which the host's configuration gives per environment ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)).
 - **A site that isn't indexable** has `noindex` on every page and a `robots.txt` that refuses everything. A template can add `noindex` and never take it away. A preview always has it.
 - **A URL in another locale** goes to that locale's origin: `hreflang`, canonical URLs, redirects, references and links in rich text. The stub names the locale its URL is in. References resolve in the reading chain ([03](03-content-model.md#invariant-part-and-variants)), so their URLs are the reading locale's wherever it has a route.
-- **Open Graph tags**: `og:title` (share title, else title), `og:description`, `og:type` (`website` default), `og:url` (canonical), `og:site_name`; an image adds `og:image`, alt and size, and `twitter:card`. Empty values are left out; a page's image wins; image URLs need an origin.
+- **Open Graph tags**: `og:title` (share title, else title), `og:description`, `og:type` (`website` default), `og:url` (canonical), `og:site_name`; an image adds `og:image`, alt and size, and `twitter:card`. Empty values omitted; a page's image wins; image URLs need an origin.
 
 ### The canonical URL of a paged list
 

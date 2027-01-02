@@ -513,7 +513,7 @@ Who may read an entry ([09](09-security.md#visibility-m20)) is in the drawer's D
 - The tree, the lists and the editor show who has an entry open in an editing form, and which agents wrote to it in the last minute. People who
   only read are not shown.
 - An agent is shown as the person's name, "through an agent", the client's name and the changeset, never its conversation.
-- A form reports every 15 seconds, and presence lapses after 45, so someone whose browser closed is gone within a minute.
+- A form reports every 15 seconds, and presence lapses after 45.
 - Presence in a changeset or a site the reader cannot see is left out.
 
 ### Edit leases
@@ -548,8 +548,8 @@ An **edit lease** ([03](03-content-model.md#the-shared-draft-the-everyday-flow))
 
 ### Live updates
 
-- Open screens read again when something they show has changed. A browser has one stream, which its tabs share.
-- Without it screens read again every 30 seconds, and nothing else is different.
+- Open screens read again when what they show changes, or every 30 seconds without a stream. A browser's tabs share it.
+- A replica holds 4 streams a token (`Aronia:Live:StreamsPerToken`), 20 a person (`StreamsPerPerson`) and 200 in all (`Streams`).
 - `Aronia:Live:Enabled` turns presence and the stream off. Field claims stay.
 
 ## Preview

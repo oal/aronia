@@ -39,6 +39,23 @@ public sealed class HardeningTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Published_files_are_downloaded_over_one_client()
+    {
+        _respond = (request, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(request.RequestUri!.AbsolutePath) });
+        var handlers = 0;
+        var context = Context(TextWriter.Null, TextWriter.Null, handlerMade: () => handlers++);
+        using var connection = Connection.Open(context, new CliOutput(context, OutputFormat.Json), "http://cms.example.com");
+        var before = handlers;
+        foreach (var name in (string[])["a.bin", "b.bin", "c.bin"])
+        {
+            var path = Path.Combine(_dir, "files", name);
+            Assert.True(await PlanExport.DownloadAsync(connection, "x", name, new string('0', 64), path, TestContext.Current.CancellationToken));
+            Assert.Equal("/api/query/v1/assets/x/" + name, File.ReadAllText(path));
+        }
+        Assert.Equal(1, handlers - before);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -81,7 +98,7 @@ public sealed class HardeningTests : IDisposable
         }
     }
 
-    private CliContext Context(TextWriter output, TextWriter error, TextReader? input = null, TimeSpan? idle = null) => new()
+    private CliContext Context(TextWriter output, TextWriter error, TextReader? input = null, TimeSpan? idle = null, Action? handlerMade = null) => new()
     {
         Out = output,
         Error = error,
@@ -89,7 +106,11 @@ public sealed class HardeningTests : IDisposable
         IsTerminal = false,
         WorkingDirectory = _dir,
         GetEnvironmentVariable = name => _env.GetValueOrDefault(name),
-        CreateHttpHandler = () => new Handler(this),
+        CreateHttpHandler = () =>
+        {
+            handlerMade?.Invoke();
+            return new Handler(this);
+        },
         DownloadIdleTimeout = idle ?? TimeSpan.FromMinutes(1),
         Delay = (_, _) => Task.CompletedTask,
     };

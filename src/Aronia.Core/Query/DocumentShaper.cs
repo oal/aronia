@@ -78,11 +78,17 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private SiteDefinition Site => scope.Site;
 
-    private sealed class Node(DocumentHit hit, ContentTypeSchema? type, JsonObject document, Selection selection, string requestedLocale)
+    /// <summary>What is known of the rich text in the documents shaped here, so that looking for what to expand doesn't build all of it into nodes.</summary>
+    private readonly RichTextBlocks _richText = new();
+
+    private sealed class Node(DocumentHit hit, ContentTypeSchema? type, JsonObject document, bool plain, Selection selection, string requestedLocale)
     {
         public DocumentHit Hit { get; } = hit;
         public ContentTypeSchema? Type { get; } = type;
         public JsonObject Document { get; } = document;
+
+        /// <summary>Whether the stored document has nothing to expand in rich text (<see cref="RichTextBlocks.HasNothingToExpand(JsonElement)"/>).</summary>
+        public bool Plain { get; } = plain;
         public Selection Selection { get; } = selection;
 
         /// <summary>The locale the request reads in: references under the node resolve in its reading chain, while its own fields are the document's.</summary>
@@ -108,7 +114,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             var type = Schema.FindType(r.Hit.Type);
             var selection = r.Selection.ForEntryType(r.Hit.Type);
-            return new Node(r.Hit, type, ParseDocument(r.Hit.DocumentJson, type, selection, out _), selection, r.RequestedLocale);
+            var document = r.Hit.Document.ValueKind == JsonValueKind.Undefined
+                ? ParseDocument(r.Hit.DocumentJson, type, selection, out _, out var plain)
+                : ReadDocument(r.Hit.Document, KeptKeys(type, selection), _richText, out plain);
+            return new Node(r.Hit, type, document, plain, selection, r.RequestedLocale);
         }).ToList();
         await ShapeLevelAsync(nodes, 0).ConfigureAwait(false);
         return [.. nodes.Select(n => n.Document)];
@@ -120,14 +129,16 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// The document's other keys (<c>sys</c>, <c>id</c>, <c>type</c>, <c>locale</c>) stay whole. Null keys means every field.
     /// </summary>
     /// <param name="size">The length of what is kept, as JSON.</param>
-    private JsonObject ParseDocument(string json, ContentTypeSchema? type, Selection selection, out int size)
+    /// <param name="plain">Whether the stored document has nothing to expand in rich text.</param>
+    private JsonObject ParseDocument(string json, ContentTypeSchema? type, Selection selection, out int size, out bool plain)
     {
         size = json.Length;
         var kept = KeptKeys(type, selection);
         if (kept is null)
         {
-            return StoredJson.Parse(json)!.AsObject();
+            return ReadDocument(StoredJson.ParseElement(json), null, _richText, out plain);
         }
+        plain = RichTextBlocks.HasNothingToExpand(json);
         var max = Encoding.UTF8.GetMaxByteCount(json.Length);
         var buffer = ArrayPool<byte>.Shared.Rent(max);
         try
@@ -170,6 +181,52 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>
+    /// A stored document as nodes, with only the <paramref name="kept"/> fields (null for every one), noting where its own rich
+    /// text has something to expand. No node is made for a field that isn't kept.
+    /// </summary>
+    internal static JsonObject ReadDocument(JsonElement stored, IReadOnlySet<string>? kept, RichTextBlocks richText, out bool plain)
+    {
+        plain = RichTextBlocks.HasNothingToExpand(stored);
+        var document = kept is null || stored.ValueKind != JsonValueKind.Object
+            ? JsonObject.Create(stored) ?? throw new JsonException("The stored document isn't a JSON object.")
+            : KeepFields(stored, kept);
+        if (!stored.TryGetProperty("fields", out var storedFields) || storedFields.ValueKind != JsonValueKind.Object)
+        {
+            return document;
+        }
+        if (!plain && document["fields"] is JsonObject fields)
+        {
+            richText.Find(storedFields, fields);
+        }
+        return document;
+    }
+
+    /// <summary>A stored document with the kept ones of its fields, and its other keys whole, in the order they are stored in.</summary>
+    private static JsonObject KeepFields(JsonElement stored, IReadOnlySet<string> kept)
+    {
+        var document = new JsonObject();
+        foreach (var property in stored.EnumerateObject())
+        {
+            if (!property.NameEquals("fields"u8) || property.Value.ValueKind != JsonValueKind.Object)
+            {
+                document[property.Name] = StoredJson.NodeOf(property.Value);
+                continue;
+            }
+            var fields = new JsonObject();
+            foreach (var field in property.Value.EnumerateObject())
+            {
+                var key = field.Name;
+                if (kept.Contains(key))
+                {
+                    fields[key] = StoredJson.NodeOf(field.Value);
+                }
+            }
+            document["fields"] = fields;
+        }
+        return document;
     }
 
     private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, IReadOnlySet<string> kept, ref int size)
@@ -313,10 +370,6 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
         }
 
-        // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here: an entry's own,
-        // as stored. What expanding brings in (a shared component's fields) isn't in the set, and is walked.
-        var plain = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
-
         // Stubs, links and shared components: one lookup per round for the whole level, per reading locale's chain.
         var loaded = new Dictionary<(string Locale, Guid Id), ReferencedRow>();
         // References resolve in the locale being read, also from a document served by its fallback chain: the target in
@@ -333,13 +386,17 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     expanded.UnionWith(selection.Expanded);
                 }
             }
-            foreach (var node in group.Where(n => !n.Lent && HasNothingToExpand(n.Hit.DocumentJson)))
+            // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here: an entry's own,
+            // as stored, and what its components and objects hold. What expanding brings in (a shared component's fields) isn't known,
+            // and is walked.
+            foreach (var node in group.Where(n => !n.Lent && n.Plain))
             {
-                foreach (var (field, parent) in ValueWalker.Values(Schema, node.Type!, node.Fields))
+                // A value is known before the walk comes to what is in it.
+                foreach (var (field, parent) in ValueWalker.Values(Schema, node.Type!, node.Fields, _richText))
                 {
                     if (field.Kind == FieldKind.RichText && parent[field.Key] is JsonObject doc)
                     {
-                        plain.Add(doc);
+                        _richText.AddPlain(doc);
                     }
                 }
             }
@@ -383,10 +440,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     computedInputs.Add((node, saved, values));
                 }
             }
-            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key, loaded, expanded, plain).ConfigureAwait(false);
+            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key, loaded, expanded).ConfigureAwait(false);
             if (computedInputs.Count > 0)
             {
-                await ExpandAsync([.. computedInputs.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key, loaded, null, plain, markRestricted: false).ConfigureAwait(false);
+                await ExpandAsync([.. computedInputs.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key, loaded, null, markRestricted: false).ConfigureAwait(false);
                 foreach (var (node, saved, values) in computedInputs)
                 {
                     foreach (var (key, _) in saved)
@@ -416,7 +473,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 // After selection, before aliases copy values: expanded references are marked as entries of their own.
                 StegaMarker.Mark(Schema, node.Type!, node.Fields, node.Hit.EntryId, node.Locale);
             }
-            PublishedReads.AddAliases(node.Type!, node.Fields, plain.Contains);
+            PublishedReads.AddAliases(node.Type!, node.Fields, _richText);
             // A hidden field's earlier keys stay out too.
             HideFields(node.Type, node.Fields, node.Selection);
         }
@@ -436,9 +493,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
                     var childSelection = item.Selection.ForEntryType(row.Type);
-                    var document = ParseDocument(json, type, childSelection, out var size);
+                    var document = ParseDocument(json, type, childSelection, out var size, out var plain);
                     _budget.Take(size);
-                    children.Add(new Node(hit, type, document, childSelection, item.Locale));
+                    children.Add(new Node(hit, type, document, plain, childSelection, item.Locale));
                     slots.Add(item);
                 }
             }
@@ -480,14 +537,14 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// <paramref name="expanded"/> (and shared components) are loaded whole, the others as stubs show them.
     /// </summary>
     private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string readLocale,
-        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null, bool markRestricted = true)
+        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, bool markRestricted = true)
     {
         var chain = Schema.ReadingChain(Site, readLocale);
         var urls = UrlsIn(readLocale);
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
         {
             var rows = await LoadReferencedAsync(chain, urls, ids, whole, token).ConfigureAwait(false);
-            var known = new Dictionary<Guid, ReferencedEntry>();
+            var known = new Dictionary<Guid, ReferencedEntry>(rows.Count);
             foreach (var row in rows)
             {
                 // The document is the same whichever locale's URL the row carries.
@@ -536,7 +593,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls)
         {
             RestrictedAssets = scope.RestrictedAssets, Whole = expanded is { Count: > 0 } ? field => expanded.Contains(field.Key) : null,
-            PlainRichText = plain is { Count: > 0 } ? plain.Contains : null, Budget = _budget,
+            RichText = _richText, Budget = _budget,
             Removed = _removed is null ? null : (parent, key) => _removed.Add((parent, key)),
         }, ct).ConfigureAwait(false);
     }
@@ -568,7 +625,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 {
                     title = titleValue.GetString();
                 }
-                if (sys.TryGetProperty("url", out var urlValue) && urlValue.ValueKind == JsonValueKind.String)
+                if (row.Url is null && sys.TryGetProperty("url", out var urlValue) && urlValue.ValueKind == JsonValueKind.String)
                 {
                     url = urlValue.GetString();
                 }
@@ -618,15 +675,6 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         return new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], resolvedUrl, true, target["fields"] as JsonObject,
             row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole, Size = referenced.Length };
     }
-
-    /// <summary>
-    /// Whether a stored document's rich text has nothing for the expander: no internal link (<c>"kind": "internal"</c>) and no
-    /// embedded component (<c>"type": "component"</c>). Both are JSON strings that System.Text.Json and jsonb write without
-    /// escapes, so their absence from the text is exact for the document's own values; a text that only mentions the word costs
-    /// the walk, nothing more. What expanding brings in (a shared component's fields) isn't in the text, and is always walked.
-    /// </summary>
-    internal static bool HasNothingToExpand(string json) =>
-        !json.Contains("\"internal\"", StringComparison.Ordinal) && !json.Contains("\"component\"", StringComparison.Ordinal);
 
     /// <summary>
     /// The stubs a reference field shows in a locale, by target; without those not live there or hidden from the reader.
@@ -695,7 +743,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         CancellationToken token)
     {
         var key = Site.Id + "|" + string.Join(",", chain) + "|" + urls?.Locale;
-        var rows = new List<ReferencedRow>();
+        var rows = new List<ReferencedRow>(ids.Count);
         var missing = new List<Guid>();
         foreach (var id in ids)
         {
@@ -710,7 +758,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         if (missing.Count > 0)
         {
-            foreach (var row in await ReadAsync(store => store.GetReferencedAsync(scope.Source, Site.Id, chain, missing, [.. whole.Intersect(missing)], urls, token)).ConfigureAwait(false))
+            foreach (var row in await ReadAsync(store => store.GetReferencedAsync(scope.Source, Site.Id, chain, missing, whole.Count == 0 ? [] : [.. whole.Intersect(missing)], urls, token)).ConfigureAwait(false))
             {
                 scope.Cache.Add(key, row);
                 rows.Add(row);
@@ -893,7 +941,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             // Each lender's document parsed once, in the chain's order, cut to the selected fields.
             var lenders = Site.Fallbacks(node.Locale)
                 .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc)
-                    ? (Doc: doc, Fields: node.Type!.Upgrade(ParseDocument(doc.DocumentJson, node.Type, node.Selection, out _)["fields"] as JsonObject))
+                    ? (Doc: doc, Fields: node.Type!.Upgrade(ParseDocument(doc.DocumentJson, node.Type, node.Selection, out _, out _)["fields"] as JsonObject))
                     : default)
                 .Where(l => l.Fields is not null)
                 .ToList();

@@ -53,8 +53,9 @@ public sealed class S3BlobStoreOptions
 /// The S3-compatible blob store (docs/spec/10-platform.md#media). Keys are the blob store's keys under
 /// <see cref="S3BlobStoreOptions.Prefix"/>. A put streams the file (a multipart upload above the part size; an object
 /// becomes visible only once complete, so a reader never sees a partial file) and is skipped when the key exists
-/// (content is immutable under a key). Reads are seekable streams that fetch byte ranges as they are read, so a range
-/// request reads only its range and nothing is buffered whole.
+/// (content is immutable under a key); the upload itself is conditional, so another writer's object is never replaced.
+/// Reads are seekable streams that fetch byte ranges as they are read, so a range request reads only its range and
+/// nothing is buffered whole.
 /// </summary>
 public sealed class S3BlobStore : IBlobStore, IDisposable
 {
@@ -133,16 +134,33 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
             return;
         }
         using var transfer = new TransferUtility(_s3, new TransferUtilityConfig { MinSizeBeforePartUpload = _partSize });
-        await transfer.UploadAsync(new TransferUtilityUploadRequest
+        try
         {
-            BucketName = _bucket,
-            Key = objectKey,
-            InputStream = content,
-            AutoCloseStream = false,
-            AutoResetStreamPosition = false,
-            PartSize = _partSize,
-            ContentType = "application/octet-stream",
-        }, cancellationToken).ConfigureAwait(false);
+            await transfer.UploadAsync(new TransferUtilityUploadRequest
+            {
+                BucketName = _bucket,
+                Key = objectKey,
+                InputStream = content,
+                AutoCloseStream = false,
+                AutoResetStreamPosition = false,
+                PartSize = _partSize,
+                ContentType = "application/octet-stream",
+                IfNoneMatch = "*",
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
+        {
+            // The key exists (content is immutable under a key), or another writer committed it first.
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        {
+            // A store that answers 409 for something else must not look like a stored blob: only an object that is
+            // there counts.
+            if (await HeadAsync(objectKey, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw;
+            }
+        }
     }
 
     public async Task<Stream?> OpenReadAsync(string key, CancellationToken cancellationToken)

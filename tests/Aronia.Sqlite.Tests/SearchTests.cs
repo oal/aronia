@@ -632,6 +632,20 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal(3, snippet.Items.Count);
         Assert.All(snippet.Items.Take(2), hit => Assert.NotEmpty(hit.Snippet ?? ""));
         Assert.Null(snippet.Items[2].Snippet);
+        // The hit past the page only says there is another: no document is read for it.
+        var place = new SearchQuery(ReadSource.Published, "main", "en", null, "moreword", null, 10, Fields) { Count = true };
+        foreach (var excerpts in new[] { true, false })
+        {
+            var shown = Page(place with { Snippet = excerpts });
+            foreach (var offset in new[] { 0, 3 })
+            {
+                var page = Page(place with { Snippet = excerpts, Limit = 2 }, offset).Items;
+                Assert.Equal(shown.Items.Skip(offset).Take(3).Select(h => h.EntryId), page.Select(h => h.EntryId));
+                Assert.Equal(shown.Items.Skip(offset).Take(2).Select(h => h.DocumentJson), page.Take(2).Select(h => h.DocumentJson));
+                Assert.All(page.Take(2), h => Assert.StartsWith("{", h.DocumentJson, StringComparison.Ordinal));
+                Assert.Equal("", page[2].DocumentJson);
+            }
+        }
     }
 
     [Fact]
@@ -666,6 +680,118 @@ public sealed class SearchTests(ITestOutputHelper output)
         }
         finally
         {
+            PreviewStack.Close(read.Db);
+        }
+    }
+
+    [Fact]
+    public async Task A_preview_stack_search_reads_drafted_documents_in_bounded_batches_up_to_the_candidate_cap()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            """
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            VALUES ('00000000-0000-7000-8000-000000000001', 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}')
+            """,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1005)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01990000-0000-7000-8000-%012x', i), 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n
+            """,
+            """
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            VALUES ('00000000-0000-0000-0000-000000000000', 'main', '00000000-0000-7000-8000-000000000001', 'en', 'landingPage', 'public',
+                json_object('id', '00000000-0000-7000-8000-000000000001', 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Rare'),
+                    'fields', json_object('summary', 'rarew')), 'seed', 'etag-rare')
+            """,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1005)
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', 'main', printf('01990000-0000-7000-8000-%012x', i), 'en', 'landingPage', 'public',
+                json_object('id', printf('01990000-0000-7000-8000-%012x', i), 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Draft ' || i),
+                    'fields', json_object('summary', 'boundedword')), 'seed', printf('etag-%012x', i) FROM n
+            """);
+        var stack = new StackSource([StackSource.SharedLayer]);
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(read.Db, stack);
+        var batches = 0;
+        SearchSql.AfterDraftBatch = () => batches++;
+        try
+        {
+            // One batch already holds the newest 1,000 matching drafts, and the page stops there.
+            var page = SearchSql.Page(read.Db, Query("boundedword", stack, limit: 1000) with { Snippet = false });
+            Assert.Equal(1, batches);
+            Assert.Equal(1000, page.Items.Count);
+            Assert.Equal(
+                Enumerable.Range(6, 1000).Select(i => Guid.Parse($"01990000-0000-7000-8000-{i:x12}")).Order(),
+                page.Items.Select(h => h.EntryId).Order());
+
+            // A counted search reads one match past the cap to tell exactly 1,000 from more.
+            batches = 0;
+            var counted = SearchSql.Page(read.Db, Query("boundedword", stack, limit: 50) with { Snippet = false, Count = true });
+            Assert.Equal(2, batches);
+            Assert.Equal((1000L, true), ((long?)counted.Total, counted.MoreThanTotal));
+
+            // Newer drafts that don't match don't hide the oldest one that does.
+            batches = 0;
+            var rare = SearchSql.Page(read.Db, Query("rarew", stack, limit: 50) with { Snippet = false });
+            Assert.Equal(2, batches);
+            Assert.Equal([Guid.Parse("00000000-0000-7000-8000-000000000001")], rare.Items.Select(h => h.EntryId));
+        }
+        finally
+        {
+            SearchSql.AfterDraftBatch = null;
+            PreviewStack.Close(read.Db);
+        }
+    }
+
+    [Fact]
+    public async Task A_matching_search_keeps_reading_full_batches_after_999_matches()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2499)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01990000-0000-7000-8000-%012x', i), 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n
+            """);
+        await WriteAsync(host,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1501 UNION ALL SELECT i + 1 FROM n WHERE i < 2499)
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', 'main', printf('01990000-0000-7000-8000-%012x', i), 'en', 'landingPage', 'public',
+                json_object('id', printf('01990000-0000-7000-8000-%012x', i), 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Match ' || i),
+                    'fields', json_object('summary', 'matchword')), 'seed', printf('etag-%012x', i) FROM n
+            """);
+        await WriteAsync(host,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', 'main', printf('01990000-0000-7000-8000-%012x', i), 'en', 'landingPage', 'public',
+                json_object('id', printf('01990000-0000-7000-8000-%012x', i), 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Other ' || i),
+                    'fields', json_object('summary', 'otherword')), 'seed', printf('etag-%012x', i) FROM n
+            """);
+        var stack = new StackSource([StackSource.SharedLayer]);
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(read.Db, stack);
+        var batches = 0;
+        SearchSql.AfterDraftBatch = () => batches++;
+        try
+        {
+            // 999 newest drafts match and 1,500 older ones don't: every batch stays full, instead of one row per
+            // query after the 999th match.
+            var page = SearchSql.Page(read.Db, Query("matchword", stack, limit: 1000) with { Snippet = false });
+            Assert.Equal(999, page.Items.Count);
+            Assert.Equal([.. Enumerable.Range(1501, 999).Select(i => Guid.Parse($"01990000-0000-7000-8000-{i:x12}")).Order()], page.Items.Select(h => h.EntryId).Order());
+            Assert.Equal((int)Math.Ceiling((999 + 1500) / (double)SearchSql.DraftBatch), batches);
+        }
+        finally
+        {
+            SearchSql.AfterDraftBatch = null;
             PreviewStack.Close(read.Db);
         }
     }

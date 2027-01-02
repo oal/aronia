@@ -155,7 +155,7 @@ Then sign in at `/admin` through the provider with that address. If the provider
 
 ## 6\. Set up step-up for approvals
 
-Approving a changeset, approving a schema plan, running a destructive job, adding or removing a passkey, giving someone access (inviting, recovery links, roles, enabling or deleting a user), and creating tokens and service clients (including rotating a service client's secret) from the admin all require a recent step-up (within `Aronia:Approvals:StepUpWindow`, 10 minutes by default). Connections are created by consenting in the OAuth flow and need no step-up; revoking one needs none either. Destructive schema steps also need an approved plan when applying outside development. A provider sign-in counts as a step-up only when both of these hold:
+Approving a changeset, approving a schema plan, running a destructive job, adding or removing a passkey, giving someone access (inviting, recovery links, roles, enabling or deleting a user), and creating tokens and service clients (including rotating a service client's secret) from the admin all require a recent step-up (within [`Aronia:Approvals:StepUpWindow`](/docs/ref/configuration#access-and-approvals-aronia-access-aronia-approvals), 10 minutes by default). Connections are created by consenting in the OAuth flow and need no step-up; revoking one needs none either. Destructive schema steps also need an approved plan when applying outside development. A provider sign-in counts as a step-up only when both of these hold:
 
 - The ID token meets the provider's rule. That means `amr` names one of `StepUpAmr` (default `["mfa"]`), or `acr` is one of `StepUpAcr`, or `StepUpAnySignIn` is `true`.
 - The ID token includes `auth_time`, and it is within the last five minutes.

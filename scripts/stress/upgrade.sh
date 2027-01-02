@@ -111,6 +111,7 @@ start_host() {
 DEV_ENV=(
   "ASPNETCORE_ENVIRONMENT=Development"
   "ConnectionStrings__aronia=$CONN"
+  "Aronia__Authoring__DevelopmentToken=aru_dev_local_example_token"
   "Aronia__Roles=web,worker"
   "Blobs__Root=$WORK/blobs"
   "Aronia__Media__StagingDirectory=$WORK/staging"

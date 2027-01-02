@@ -195,8 +195,10 @@ internal static partial class PreviewRules
 
     /// <summary>
     /// Whether a POST comes from this site: another site must not put a browser into a preview of its choosing.
-    /// <c>Sec-Fetch-Site</c> decides when the browser sends it, else a sent <c>Origin</c> must name this host (or the one a
-    /// proxy says it forwarded for: another site's page can't add that header to a form post). A request with neither isn't a browser's.
+    /// <c>Sec-Fetch-Site</c> decides when the browser sends it, else a sent <c>Origin</c> must name this origin (scheme,
+    /// host and port). A proxy's <c>X-Forwarded-Host</c> reaches this only after the host's forwarded headers middleware
+    /// has applied it from a trusted proxy, giving <paramref name="url"/> the public origin; the raw header is never
+    /// read. A request with neither header isn't a browser's.
     /// </summary>
     public static bool IsSameOriginPost(Uri url, Func<string, string?> header)
     {
@@ -208,12 +210,11 @@ internal static partial class PreviewRules
         {
             return true;
         }
-        if (!RequestUrl.TryParse(origin, out var from))
+        if (!RequestUrl.TryParse(origin, out var from) || OriginOf(from) is not { } fromOrigin || OriginOf(url) is not { } urlOrigin)
         {
             return false;
         }
-        var forwarded = header("X-Forwarded-Host")?.Split(',')[0].Trim();
-        return from.Authority == url.Authority || from.Authority == forwarded;
+        return fromOrigin == urlOrigin;
     }
 
     /// <summary>What entering preview sends back: where to go, and the cookies.</summary>

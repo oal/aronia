@@ -21,17 +21,20 @@
 
 ```sh
 podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
-dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
+ConnectionStrings__aronia="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=aronia_example" \
+  dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
 ConnectionStrings__aronia="Data Source=data/aronia.db" dotnet run --project samples/Example.Cms   # or on a SQLite file, without the first line
 ```
+
+The sample commits no credentials: set `ConnectionStrings__aronia` (and `Aronia__Authoring__DevelopmentToken` for the Authoring API) in the environment.
 
 The host also serves the review and approval UI at `/admin` (`AddAdmin()`) and the remote MCP server at `/mcp` (`AddMcp()`): without an identity provider its sign-in page offers
 the local developer over loopback in development, beside passkeys (`scripts/e2e-mcp.sh` shows a run with a fake OIDC
 provider). `aronia users invite` sends the invitation email to the host's log in development (the development sender).
 Startup migrates the system schema and applies the model's schema plan. Uploads go to
 `samples/Example.Cms/data/blobs` (ignored by git; `Blobs:Root` moves them). The Authoring API takes
-`Authorization: Bearer aru_dev_local_example_token` (from `appsettings.Development.json`); the Query API needs no
-token. Remove the container afterwards (`podman rm -f aronia-pg`).
+`Authorization: Bearer $Aronia__Authoring__DevelopmentToken` (at least 16 characters; the scripts use
+`aru_dev_local_example_token`); the Query API needs no token. Remove the container afterwards (`podman rm -f aronia-pg`).
 
 `deploy/kitchensink/` runs the sample as the public demo (Docker Compose behind Dokploy's Traefik, a test environment;
 its README has the steps). `cms.Dockerfile` pins the SDK image whose runtime the lock files follow: move its tag when they

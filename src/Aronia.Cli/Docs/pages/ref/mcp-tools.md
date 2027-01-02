@@ -32,7 +32,7 @@ Both servers act as an agent, so a write that names no `changeset` and no `targe
 
 `AddMcp()` adds Aronia's OAuth 2.1 authorization server. A request to `/mcp` needs a bearer access token (`aro_…`) issued for the `/mcp` resource. Without one, the server returns `401` with a `WWW-Authenticate` header naming the protected resource metadata (`/.well-known/oauth-protected-resource/mcp`) and the default scopes, `content:read content:write`. MCP hosts follow this metadata to register using a Client ID Metadata Document or dynamic registration, sign the user in, and show the consent page.
 
-The consent page offers `content:read` (always), `content:write`, `content:publish`, and `content:delete`, as far as the user's grants allow. A tool call runs as the signed-in user, narrowed by the scopes they consented to and marked as an agent whose client is the MCP host. See [Security](/docs/topics/security) for the sign-in flows.
+The consent page offers the scopes the client requested, filtered to what the user's grants allow (`content:read` always when requested). A tool call runs as the signed-in user, narrowed by the scopes they consented to and marked as an agent whose client is the MCP host. See [Security](/docs/topics/security) for the sign-in flows.
 
 > **Note: Tokens do not cross between the two APIs**
 >
@@ -81,7 +81,7 @@ A result is one text content block holding JSON. The tools declare no output sch
 
 ### Problems
 
-A refusal or error is a result with `isError: true` and `{ "error": { … } }` holding `code`, `reason`, `message`, `hint`, and, where applicable, a `fix`, with the same codes and reasons as the Authoring API. The remote server adds field-level `errors`, and the stdio server adds the problem's `details`. An unknown tool name is a protocol error on the stdio server and an `isError` result on the remote server.
+A refusal or error is a result with `isError: true` and `{ "error": { … } }` holding `code`, `reason`, `message`, `hint`, and, where applicable, a `fix`, with the same [codes and reasons](/docs/ref/problems) as the Authoring API. The remote server adds field-level `errors`, and the stdio server adds the problem's `details`. An unknown tool name is a protocol error on the stdio server and an `isError` result on the remote server.
 
 ### Paging
 
@@ -183,7 +183,7 @@ The remote server returns `token`, `expiresAt`, `site`, and `url`. `url` is buil
 | `delete_entry` | `entries.delete` | destructive | `content.delete` | Both |
 | `set_publish_until` | `entries.setPublishUntil` | destructive | `content.publish` | Both |
 
-The permissions map from a token's scopes: `content:read` grants `content.read`, `content:write` grants `content.write`, and so on. `content.visibility` has no separate scope; a token receives it when the user's role has it (such as `editor`) and the token includes `content:write`.
+The [permissions](/docs/ref/permissions) map from a token's scopes: `content:read` grants `content.read`, `content:write` grants `content.write`, and so on. `content.visibility` has no separate scope; a token receives it when the user's role has it (such as `editor`) and the token includes `content:write`.
 
 ### `find_entries`
 
@@ -202,6 +202,7 @@ Lists entries as the Authoring API sees them, drafts included, newest first. Eac
 | `deleted` | boolean | No | Find deleted entries instead. Same as `status: "deleted"`. Default `false`. |
 | `editedBy` | string | No | Only entries this actor last wrote: `me`, or an actor's ID. |
 | `mediaType` | string | No | Only assets of this media type: `image/png`, or `image/*`. |
+| `publishUntilFailed` | boolean | No | Only entries whose end-time takedown failed (`true`), or only those whose takedown has not failed (`false`). |
 | `sort` | string | No | `createdAt`, `updatedAt`, or `title`, with a leading `-` for descending. Default `-createdAt`. |
 | `limit` | integer | No | 1 to 100. Default 20. |
 | `cursor` | string | No | The previous page's `next`. |
@@ -355,7 +356,7 @@ Add a variant of an entry in another of its site's locales, empty or copied from
 
 ### `set_entry_visibility`
 
-Set who can read an entry on the published site. A tree page's subtree is never more public than the page itself. Like a move, the change is recorded in the changeset (an agent's by default) and applies when it publishes; in the shared draft (`target: "shared"`), it applies immediately to a live entry. Making anything more public needs a confirm token, while narrowing does not. The dry run lists the pages whose effective visibility changes.
+Set [who can read an entry](/docs/topics/visibility) on the published site. A tree page's subtree is never more public than the page itself. Like a move, the change is recorded in the changeset (an agent's by default) and applies when it publishes; in the shared draft (`target: "shared"`), it applies immediately to a live entry. Making anything more public needs a confirm token, while narrowing does not. The dry run lists the pages whose effective visibility changes.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

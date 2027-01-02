@@ -320,15 +320,15 @@ public sealed class LastVisibilityTests
     }
 
     /// <summary>
-    /// A page nobody reads any more, whether it was taken down whole or its last locale was, is published by who may publish:
-    /// that where it is now more readers read it widens nothing.
+    /// A page nobody reads any more, whether it was taken down whole or its last locale was, is compared with the visibility it was
+    /// last live with: publishing it where more readers read it widens it, as moving a live page does.
     /// </summary>
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Publishing_again_where_more_readers_read_needs_no_right_to_widen(bool byLocale, bool moved)
+    public async Task Publishing_again_where_more_readers_read_needs_the_right_to_widen(bool byLocale, bool moved)
     {
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
         {
@@ -360,7 +360,9 @@ public sealed class LastVisibilityTests
         }
         Assert.Equal("members", await EffectiveAsync(host, inside));
 
-        (await publisher.PostJson($"entries/{inside}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await publisher.PostJson($"entries/{inside}/publish", new JsonObject())).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        Assert.Equal("members", await EffectiveAsync(host, inside));
+        await PostAsync(host, inside, "publish");
         Assert.Equal("public", await EffectiveAsync(host, inside));
     }
 

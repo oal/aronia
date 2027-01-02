@@ -23,8 +23,8 @@ Native AOT is optional. Standard publishing is the default and is usually the be
 
 | Support | Components |
 | --- | --- |
-| Works | The `Aronia` package (the Query API, GraphQL, the Authoring API, the admin, sign-in, and remote MCP), `Aronia.Postgres`, `Aronia.Sqlite`, `Aronia.Assistant`, `Aronia.Statistics`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Blobs.S3`, and `Aronia.Blobs.Azure` |
-| Doesn't work | In-host sites rendered with `Aronia.Razor`, and the [EF Core bridge](/docs/how-to/ef-core) (`Aronia.EntityFrameworkCore.Postgres` and `.Sqlite`), because both depend on reflection |
+| Works | The `Aronia` package (the Query API, GraphQL, the Authoring API, the admin, sign-in, and remote MCP), `Aronia.Postgres`, `Aronia.Sqlite`, `Aronia.Assistant`, `Aronia.Statistics`, `Aronia.Media.NetVips`, `Aronia.Media.Thumbnails`, `Aronia.Search.Vector`, `Aronia.Blobs.S3`, and `Aronia.Blobs.Azure` |
+| Doesn't work | In-host sites rendered with [`Aronia.Razor`](/docs/how-to/razor-front-end), and the [EF Core bridge](/docs/how-to/ef-core) (`Aronia.EntityFrameworkCore.Postgres` and `.Sqlite`), because both depend on reflection |
 
 Your own code and any other packages you reference must also work under native AOT:
 
@@ -47,12 +47,14 @@ Set `PublishAot` in the host's project file, along with the platform you deploy 
 <!-- Your CMS host .csproj (e.g. MySite.Cms/MySite.Cms.csproj) -->
 <PropertyGroup>
   <PublishAot>true</PublishAot>
-  <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
   <!-- Keeps hot reload working in dotnet watch and aronia dev. -->
   <StartupHookSupport Condition="'$(Configuration)' == 'Debug'">true</StartupHookSupport>
 </PropertyGroup>
+<PropertyGroup Condition="'$(PublishAot)' != 'true'">
+  <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+</PropertyGroup>
 <PropertyGroup Condition="'$(PublishAot)' == 'true'">
-  <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  <NuGetLockFilePath>obj/packages.aot.lock.json</NuGetLockFilePath>
   <RestoreLockedMode>false</RestoreLockedMode>
 </PropertyGroup>
 ```

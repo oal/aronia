@@ -283,6 +283,106 @@ public sealed class S3BlobStoreTests : BlobStoreContract
     }
 
     [Fact]
+    public async Task A_put_is_conditional_so_it_never_replaces_another_writers_object()
+    {
+        var url = await BlobEmulators.MinioUrlAsync();
+        var options = BlobEmulators.S3Options(url);
+        var key = BlobKeys.NewBlob(new string('e', 64));
+        var original = new byte[] { 1, 2, 3 };
+        using var setup = new S3BlobStore(options);
+        await setup.PutAsync(key, new MemoryStream(original), Ct);
+
+        // The check before the upload misses the object (another writer committed it meanwhile), so the upload's own
+        // condition has to keep the first content.
+        var handler = new ConditionalPutHandler { InnerHandler = new SocketsHttpHandler() };
+        var config = new Amazon.S3.AmazonS3Config
+        {
+            ServiceURL = url,
+            ForcePathStyle = true,
+            AuthenticationRegion = "us-east-1",
+            HttpClientFactory = new RecordingHttpClientFactory(handler),
+        };
+        using var client = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(BlobEmulators.MinioUser, BlobEmulators.MinioPassword), config);
+        using var store = new S3BlobStore(client, new S3BlobStoreOptions
+        {
+            Bucket = options.Bucket, ServiceUrl = url, AccessKey = BlobEmulators.MinioUser, SecretKey = BlobEmulators.MinioPassword, PartSize = options.PartSize,
+        });
+        await store.PutAsync(key, new MemoryStream([4, 5, 6]), Ct);
+
+        Assert.Equal(["*"], handler.PutIfNoneMatch);
+        await using var read = await setup.OpenReadAsync(key, Ct);
+        using var copy = new MemoryStream();
+        await read!.CopyToAsync(copy, Ct);
+        Assert.Equal(original, copy.ToArray());
+    }
+
+    [Fact]
+    public async Task A_conflict_that_did_not_store_the_object_is_an_error()
+    {
+        var handler = new ConflictWithoutObjectHandler();
+        var config = new Amazon.S3.AmazonS3Config
+        {
+            ServiceURL = "http://s3.example.com",
+            ForcePathStyle = true,
+            AuthenticationRegion = "us-east-1",
+            HttpClientFactory = new RecordingHttpClientFactory(handler),
+        };
+        using var client = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials("key", "secret"), config);
+        using var store = new S3BlobStore(client, new S3BlobStoreOptions
+        {
+            Bucket = "bucket", ServiceUrl = "http://s3.example.com", AccessKey = "key", SecretKey = "secret",
+        });
+        var refused = await Assert.ThrowsAsync<Amazon.S3.AmazonS3Exception>(() => store.PutAsync(BlobKeys.NewBlob(new string('f', 64)), new MemoryStream([1, 2, 3]), Ct));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(2, handler.Heads);
+        Assert.Equal(1, handler.Puts);
+    }
+
+    private sealed class ConflictWithoutObjectHandler : HttpMessageHandler
+    {
+        public int Heads { get; private set; }
+        public int Puts { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Head)
+            {
+                Heads++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+            }
+            if (request.Method == HttpMethod.Put)
+            {
+                Puts++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict) { RequestMessage = request, Content = new StringContent("") });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+        }
+    }
+
+    private sealed class RecordingHttpClientFactory(HttpMessageHandler handler) : Amazon.Runtime.HttpClientFactory
+    {
+        public override HttpClient CreateHttpClient(Amazon.Runtime.IClientConfig clientConfig) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class ConditionalPutHandler : DelegatingHandler
+    {
+        public List<string?> PutIfNoneMatch { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Head)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+            }
+            if (request.Method == HttpMethod.Put)
+            {
+                PutIfNoneMatch.Add(request.Headers.TryGetValues("If-None-Match", out var values) ? string.Join(",", values) : null);
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task A_prefix_keeps_the_stores_files_under_it()
     {
         var url = await BlobEmulators.MinioUrlAsync();

@@ -101,11 +101,11 @@ var site = await readers.OpenAsync(new ReadRequest { Site = "main" }, includes);
 internal sealed class ArticleRenderer;
 ```
 
-Each further name goes a level deeper, up to three references deep. Check the includes at startup with `readers.Check(includes)` so a path that names no reference fails before requests arrive.
+Each further name goes a level deeper, [up to three references deep](/docs/ref/razor#includes). Check the includes at startup with `readers.Check(includes)` so a path that names no reference fails before requests arrive.
 
 ## What the reader collected
 
-Every read adds its cache tags to `CacheTags`, including misses, because missing entries may be published later. Pass `CacheTags` through `QueryOptions.Budget` (`Aronia:Cache:MaxTags`, default 200) before storing or sending a response built from the reads. Over the limit, the response collapses to `s:{site}` and `x:{site}`, so a publish purges site-wide via `x:{site}` instead of per tag.
+Every read adds its cache tags to `CacheTags`, including misses, because missing entries may be published later. Pass `CacheTags` through `QueryOptions.Budget` ([`Aronia:Cache:MaxTags`](/docs/ref/configuration#query-api-caching-preview-and-graphql), default 200) before storing or sending a response built from the reads. Over the limit, the response collapses to `s:{site}` and `x:{site}`, so a publish purges site-wide via `x:{site}` instead of per tag.
 
 Check the reader's state before storing a response in a shared cache:
 
@@ -114,7 +114,7 @@ Check the reader's state before storing a response in a shared cache:
 | `CacheTags` | The cache tags of everything read so far, in ordinal order. |
 | `Searched` | True if any search ran. Do not store the response in a shared cache after a search because the index lags behind a publish. |
 | `Failed` | A read threw something other than a `badCursor` refusal. What was read may be incomplete, with no tag a later publish would purge. |
-| `Cacheable` | Every read so far may be shared by caches. `SiteReader.Search<T>` is always full-text, so `Cacheable` is unaffected. |
+| `Cacheable` | Every read so far may be shared by caches. `SiteReader.Search<T>` is always full-text, so `Cacheable` is unaffected. A [vector search](/docs/how-to/semantic-search) that fell back to full text, or returned its approximate scan, sets `Cacheable` to `false`. |
 | `Personal` | The response is for this visitor only, such as a preview, a visitor with groups, a private site, or non-public content. Never store it in a shared cache. |
 
 > **Warning: A preview reader is never public**

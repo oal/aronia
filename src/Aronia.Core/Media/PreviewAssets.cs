@@ -17,8 +17,8 @@ public sealed record PreviewAssetGrant(Guid TokenId, DateTimeOffset ExpiresAt, s
 /// <c>preview={token id}~{expiry}~{sha256}~{focal x}~{focal y}~{mac}</c> to every asset URL it makes. The MAC
 /// (HMAC-SHA256 under a key derived from the media signing key, cut to 16 bytes, base64url) covers the asset, the blob,
 /// its focal point, the token and the expiry, which is the token's. The asset endpoint serves that blob for such a URL
-/// while the token is live (not expired, not revoked), <c>private, no-store</c>; transforms take the same policy as
-/// published URLs. Nothing else (a published URL, another asset, a later blob) is unlocked by it.
+/// while the token is live (not expired, not revoked) and its preview still shows the blob as the asset's,
+/// <c>private, no-store</c>; transforms take the same policy as published URLs. Nothing else (a published URL, another asset, a later blob) is unlocked by it.
 /// </summary>
 public static class PreviewAssets
 {
@@ -38,8 +38,8 @@ public static class PreviewAssets
     }
 
     /// <summary>
-    /// Reads and checks a parameter's value for an asset: the MAC and the expiry only (the caller checks the token is still
-    /// live). Null for anything that doesn't verify.
+    /// Reads and checks a parameter's value for an asset: the MAC and the expiry only (the caller checks that the token is
+    /// still live and that its preview shows the blob). Null for anything that doesn't verify.
     /// </summary>
     public static PreviewAssetGrant? Verify(byte[] key, Guid assetId, string value, DateTimeOffset now)
     {

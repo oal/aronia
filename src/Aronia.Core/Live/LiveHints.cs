@@ -187,6 +187,7 @@ public sealed class LiveSubscriber
     private TaskCompletionSource _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private volatile Actor _actor;
+    private int _waiting;
 
     public LiveSubscriber(Actor actor, EventCursor? start, bool startInvalid = false)
     {
@@ -231,6 +232,10 @@ public sealed class LiveSubscriber
         fired.TrySetResult();
     }
 
+    /// <summary>How many <see cref="WaitAsync"/> calls haven't ended (for tests): a stream keeps one at most.</summary>
+    internal int Waiting => Volatile.Read(ref _waiting);
+
+    /// <summary>Ends when a message is queued. A caller with something else to do keeps the task and awaits it again: each call stays until then.</summary>
     public async Task WaitAsync(CancellationToken ct)
     {
         Task wait;
@@ -242,7 +247,15 @@ public sealed class LiveSubscriber
             }
             wait = _signal.Task;
         }
-        await wait.WaitAsync(ct).ConfigureAwait(false);
+        Interlocked.Increment(ref _waiting);
+        try
+        {
+            await wait.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waiting);
+        }
     }
 
     public bool TryDequeue(out LiveMessage message)

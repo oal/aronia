@@ -273,7 +273,8 @@ public sealed class AroniaBuilder
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<IUnencryptedConnections, WebhookConnections>());
         Services.TryAddSingleton<Media.IBlobFallthrough>(sp => sp.GetService<Media.IBlobStore>() is { } store
             ? new Sync.SyncBlobFallthrough(sp.GetRequiredService<Sync.ISyncSourceClient>(), store, sp.GetRequiredService<Media.MediaOptions>(),
-                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>())
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>(),
+                sp.GetService<Media.IImageProcessor>(), sp.GetRequiredService<Media.ImageGate>())
             : NoBlobFallthrough.Instance);
         Services.TryAddSingleton<Sync.FetchSyncFilesPreparer>();
         // Each preparer is built when its operation first runs: resolving all of them at the first write would construct

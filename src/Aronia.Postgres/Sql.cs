@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Data;
 using System.Globalization;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Aronia.Content;
 using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Problems;
+using Aronia.Query;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -96,6 +98,30 @@ internal static class Sql
     public static Guid? GetUuid(this NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);
 
     public static string? GetText(this NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    /// <summary>
+    /// A hit whose document (a text column) is parsed from the bytes Postgres sent: no text is made of it, and the buffer is a rented
+    /// one. Without a document when the column is null.
+    /// </summary>
+    public static DocumentHit GetHit(this NpgsqlDataReader reader, Guid entryId, string? siteId, string locale, string type, string visibility, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+        {
+            return new(entryId, siteId, locale, type, visibility);
+        }
+        using var stream = reader.GetStream(ordinal);
+        var length = checked((int)stream.Length);
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            stream.ReadExactly(buffer, 0, length);
+            return new(entryId, siteId, locale, type, visibility, buffer.AsSpan(0, length));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
 
     public static DateTimeOffset GetTime(this NpgsqlDataReader reader, int ordinal) => reader.GetFieldValue<DateTimeOffset>(ordinal);
 

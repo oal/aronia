@@ -66,7 +66,9 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     }
 
     public static DocumentHit MapHit(SqliteDataReader r) =>
-        new(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5));
+        r.IsDBNull(5)
+            ? new(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4))
+            : new(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetUtf8(5));
 
     private static SqliteParameter Seen(IReadOnlyCollection<string>? visibility) => visibility is null ? Sql.NullTextArray() : Sql.TextArray(visibility);
 
@@ -417,6 +419,14 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     public ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct, DocumentFieldCut? fields = null) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<ReferencedRow>>([]) : ReadAsync(source, db => Referenced.Read(db, source, siteId, locales, ids, whole, urls, fields), ct);
+
+    public ValueTask<bool> ShowsAssetFileAsync(ReadSource source, string siteId, Guid assetId, string sha256, CancellationToken ct) =>
+        ReadAsync(source, db => db.List(
+            $"""
+            SELECT 1 FROM {PreviewStack.Documents(source)} d
+            WHERE d.entry_id = $1 AND (d.site_id = $2 OR d.site_id IS NULL) AND d.head ->> '$.fields.blob.sha256' = $3
+            LIMIT 1
+            """, r => r.GetInt32(0), Sql.Uuid(assetId), Sql.Text(siteId), Sql.Text(sha256)).Count > 0, ct);
 
     public ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls, CancellationToken ct) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<LocaleUrlRow>>([])

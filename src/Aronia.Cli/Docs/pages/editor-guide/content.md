@@ -69,7 +69,7 @@ The dialog lists only references you have permission to read, so it never guaran
 
 ## Redirects
 
-**Redirects** (under **Also on this site**) lists both manual redirects and automatic redirects recorded when pages move. Each row displays the source path, target, status code (301, 302, 307, 308, or 410), and publish status. A 410 redirect marks an address as permanently gone and has no target.
+[**Redirects**](/docs/topics/redirects) (under **Also on this site**) lists both manual redirects and automatic redirects recorded when pages move. Each row displays the source path, target, status code (301, 302, 307, 308, or 410), and publish status. A 410 redirect marks an address as permanently gone and has no target.
 
 Automatic redirects from moved pages are read-only and show their retention period. Click a manual redirect to open it in the editor, or publish it directly from its row when working in the shared draft.
 

@@ -90,7 +90,8 @@ public sealed class RazorSiteOptions
 
     /// <summary>
     /// Whether pages have structured data (docs/spec/07-frontend.md#structured-data): a graph of the site and the page, with what
-    /// a template's <see cref="PageTemplate{T}.JsonLd"/> adds. False for a site that writes its own.
+    /// a template's <see cref="PageTemplate{T}.JsonLd"/> and its component views' <see cref="ComponentView{T}.JsonLd"/> add.
+    /// False for a site that writes its own.
     /// </summary>
     public bool StructuredData { get; set; } = true;
 

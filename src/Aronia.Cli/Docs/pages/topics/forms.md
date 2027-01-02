@@ -74,7 +74,7 @@ Every form includes a hidden honeypot field. If a submission fills it in, Aronia
 builder.Services.AddScoped<IFormSpamCheck, MySpamCheck>();
 ```
 
-Suspected spam is stored under **Spam** in the admin, without sending emails or writing events. The visitor receives the same confirmation response as a normal submission. If someone marks an item **Not spam**, it moves to the inbox with standard retention and triggers its email and event (unless they were already sent before it was marked as spam).
+Suspected spam is stored under **Spam** in the admin, without sending emails or writing events. The visitor receives the same confirmation response as a normal submission. If someone marks an item **Not spam**, it moves to the inbox under standard retention and sends its email and event, unless they were already sent.
 
 Outside development, each visitor IP address can submit 10 times per minute by default. The IP address is not stored.
 
@@ -98,7 +98,7 @@ You can scope a grant to a specific site or language. A user restricted to one l
 
 Submissions are deleted after 30 days by default. Change the host default with `Aronia:Forms:DefaultRetentionDays`, or let editors set a per-form retention period up to `Aronia:Forms:MaxRetentionDays` (365 days by default). These settings are listed in [Configuration](/docs/ref/configuration).
 
-Suspected spam is deleted 7 days after it arrives or is marked as spam, or earlier if the form's normal retention period expires first.
+Suspected spam is deleted 7 days after it is marked as spam, or earlier if the form's normal retention expires first. Marking it as spam again does not extend that deadline.
 
 Retention is calculated when a submission arrives. Changing a form's retention period later affects only new submissions.
 

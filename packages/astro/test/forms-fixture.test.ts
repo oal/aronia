@@ -378,6 +378,31 @@ describe("the forms fixture site over HTTP", () => {
     expect(String(answer.headers["location"])).toMatch(/^\/contact\?aronia_form=/);
   });
 
+  it("refuses a spoofed Origin and X-Forwarded-Host without Sec-Fetch-Site", async () => {
+    const spoofed = await rawRequest(`${site}/__aronia/form`, {
+      method: "POST",
+      headers: {
+        Host: "www.example.com",
+        Origin: "https://evil.example.net",
+        "X-Forwarded-Host": "evil.example.net",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: plainBody({ "answers[name]": "Spoofed Ada" }),
+    });
+    expect(spoofed.status).toBe(403);
+    // The scheme is part of the origin.
+    const wrongScheme = await rawRequest(`${site}/__aronia/form`, {
+      method: "POST",
+      headers: {
+        Host: "www.example.com",
+        Origin: "http://www.example.com",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: plainBody({ "answers[name]": "Scheme Ada" }),
+    });
+    expect(wrongScheme.status).toBe(403);
+  });
+
   it("draws a preview's plain post with the preview note on the built site", async () => {
     const slot = "previewslot1234";
     const enter = await fetch(`${site}/__aronia/preview`, {

@@ -103,7 +103,16 @@ describe("the preview handshake", () => {
     expect((await post({ Origin: "null" }))!.status).toBe(403);
     expect((await post({ "Sec-Fetch-Site": "same-origin", Origin: "https://www.example.com" }))!.status).toBe(303);
     expect((await post({ Origin: "https://www.example.com" }))!.status).toBe(303);
-    expect((await post({ Origin: "https://cms-front.example.com", "X-Forwarded-Host": "cms-front.example.com" }))!.status).toBe(303);
+    // The scheme is part of the origin, and an untrusted X-Forwarded-Host never makes another origin the site's own.
+    expect((await post({ Origin: "http://www.example.com" }))!.status).toBe(403);
+    expect((await post({ Origin: "https://evil.example.net", "X-Forwarded-Host": "evil.example.net" }))!.status).toBe(403);
+    expect((await post({ Origin: "https://cms-front.example.com", "X-Forwarded-Host": "cms-front.example.com" }))!.status).toBe(403);
+    // A configured public origin behind a proxy is the site's own.
+    const proxied = await handlePreviewRequest(
+      new Request("https://www.example.com/__aronia/preview", { method: "POST", body: new URLSearchParams({ token, path: "/" }), headers: { Origin: "https://cms-front.example.com" } }),
+      { ...options, publicOrigins: ["https://cms-front.example.com"] },
+    );
+    expect(proxied!.status).toBe(303);
   });
 
   it("reads no more of an entering POST than a preview link needs", async () => {
