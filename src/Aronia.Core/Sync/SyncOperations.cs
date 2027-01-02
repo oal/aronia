@@ -2177,7 +2177,7 @@ internal static class SyncApplier
             if (drafts.Count == 0 && changes.Count == 0)
             {
                 // Everything in it was set aside: nothing to publish, and no empty changeset left behind.
-                await ctx.Content.DeleteChangesetAsync(id, ct).ConfigureAwait(false);
+                await ChangesetRules.DeleteAsync(ctx, id, ct).ConfigureAwait(false);
                 await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
                 await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
                 return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };

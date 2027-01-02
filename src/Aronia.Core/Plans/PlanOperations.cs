@@ -382,7 +382,7 @@ internal static class PlanExecutor
         if (!hasContent && createdHere)
         {
             // Nothing drifted: applying the plan again leaves no empty changeset behind.
-            await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
+            await ChangesetRules.DeleteAsync(ctx, changesetId, ct).ConfigureAwait(false);
             ctx.DiscardEvents(changesetId);
             return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = CapWarnings(warnings) };
         }
