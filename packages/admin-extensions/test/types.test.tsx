@@ -88,6 +88,14 @@ function checksComponents() {
       <Notice tone="info" testId="note">
         Saved.
       </Notice>
+      <Notice
+        tone="warning"
+        testId="failed"
+        // @ts-expect-error reason is not part of the public Notice
+        reason="sendFailed"
+      >
+        The email failed.
+      </Notice>
       <SectionLink path={["week"]} variant="primary" size="sm" icon="plus">
         Add week
       </SectionLink>
@@ -115,7 +123,7 @@ function checksComponents() {
       <Drawer onClose={() => undefined} />
       {/* @ts-expect-error not both */}
       <Drawer title="One form" labelledBy="drawer-title" onClose={() => undefined} />
-      <SectionTabs label="Form sections" tabs={[{ label: "Inbox", path: ["f1"], count: 2, testId: "inbox" }]} />
+      <SectionTabs label="Form sections" tabs={[{ label: "Inbox", path: ["f1"], exact: true, count: 2, testId: "inbox" }]} />
       <Button
         // @ts-expect-error className is not part of the public Button
         className="button"

@@ -166,8 +166,12 @@ export function FieldProblems(props: FieldProblemsProps): ReactNode {
 }
 
 /** The admin's notice. */
-export function Notice(props: NoticeProps): ReactNode {
-  return <AdminNotice {...props} />;
+export function Notice({ tone, title, children, role, testId }: NoticeProps): ReactNode {
+  return (
+    <AdminNotice tone={tone} title={title} role={role} testId={testId}>
+      {children}
+    </AdminNotice>
+  );
 }
 
 // The components and hooks an extension's section draws whole pages with (extensions/shared).

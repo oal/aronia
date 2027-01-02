@@ -4,17 +4,14 @@
 // goes into the address, storage or a log.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { useApp } from "../../app.js";
-import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { Badge, Button, Notice } from "../../components/ui.js";
-import { useI18n } from "../../i18n/i18n.js";
-import type { PlainKey } from "../../i18n/types.js";
+import { Badge, Button, Loading, Notice, ProblemNotice, useActorName, useAuthoring, useFormats } from "@aronia-cms/admin-extensions";
 import { answerLines, shortTime, type SubmissionView } from "../../model/forms.js";
-import { actorName } from "../../model/review.js";
+import styles from "./Forms.module.css";
+import { useFormsText, type FormsPlainKey } from "./messages.js";
 import { FORMS_KEY, isGoneSubmission, submissionKey, updateSubmissionLists } from "./queries.js";
 
 /** What each failure reason says, and what to do about it. */
-const EMAIL_FAILURES: { readonly [reason: string]: PlainKey } = {
+const EMAIL_FAILURES: { readonly [reason: string]: FormsPlainKey } = {
   noEmailSender: "forms.email.failed.noEmailSender",
   sendFailed: "forms.email.failed.sendFailed",
   sendTimedOut: "forms.email.failed.sendTimedOut",
@@ -37,6 +34,8 @@ export interface SubmissionDetailProps {
   busy?: boolean;
   /** A failed write on this submission, shown here (also inside a phone's modal). */
   problem?: unknown;
+  /** In a Drawer, which gives the padding and has no card around it. */
+  inDrawer?: boolean;
 }
 
 export function SubmissionDetail({
@@ -54,10 +53,12 @@ export function SubmissionDetail({
   onNotSpam,
   busy = false,
   problem = null,
+  inDrawer = false,
 }: SubmissionDetailProps) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const { api } = useApp();
+  const t = useFormsText();
+  const api = useAuthoring();
+  const formats = useFormats();
+  const actorName = useActorName();
   const client = useQueryClient();
   const heading = useRef<HTMLHeadingElement>(null);
   const query = useQuery({
@@ -110,48 +111,60 @@ export function SubmissionDetail({
   };
   const failed = problem !== null && problem !== undefined;
   return (
-    <section className="panel forms-detail" aria-labelledby="forms-submission-title" data-testid="submission-detail">
-      <header className="panel-header forms-detail-head">
-        <div className="forms-detail-heading">
-          <h2 ref={heading} id="forms-submission-title" className="panel-title" tabIndex={-1}>
+    <section className={`${styles.panel} ${styles.formsDetail}${inDrawer ? ` ${styles.formsDetailInDrawer}` : ""}`} aria-labelledby="forms-submission-title" data-testid="submission-detail">
+      <header className={`${styles.panelHeader} ${styles.formsDetailHead}`}>
+        <div className={styles.formsDetailHeading}>
+          <h2 ref={heading} id="forms-submission-title" className={styles.panelTitle} tabIndex={-1}>
             {title}
           </h2>
           {data ? (
-            <p className="forms-detail-time" data-testid="submission-time">
-              {shortTime(data.receivedAt, i18n)}
+            <p className={styles.formsDetailTime} data-testid="submission-time">
+              {shortTime(data.receivedAt, t, formats.day)}
             </p>
           ) : null}
         </div>
-        <div className="panel-action">
-          <Button size="sm" variant="quiet" icon="close" aria-label={t("forms.detail.close")} onPress={onClose} data-testid="submission-close" />
+        <div className={styles.panelAction}>
+          <Button size="sm" variant="quiet" icon="close" aria-label={t("forms.detail.close")} onPress={onClose} testId="submission-close" />
         </div>
       </header>
-      <div className="panel-body forms-detail-body">
+      <div className={`${styles.panelBody} ${styles.formsDetailBody}`}>
         {data === undefined ? (
           query.isPending ? (
-            <Loading label={t("common.loading")} />
+            <Loading label={t("forms.common.loading")} />
           ) : gone ? (
-            <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
-              <p>{t("forms.detail.goneText")}</p>
-            </Notice>
+            <div className={styles.noticeSlot}>
+              <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
+                <p>{t("forms.detail.goneText")}</p>
+              </Notice>
+            </div>
           ) : query.isError ? (
-            <ProblemNotice error={query.error} />
+            <div className={styles.noticeSlot}>
+              <ProblemNotice error={query.error} />
+            </div>
           ) : null
         ) : (
           <>
             {gone ? (
-              <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
-                <p>{t("forms.detail.goneText")}</p>
-              </Notice>
+              <div className={styles.noticeSlot}>
+                <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
+                  <p>{t("forms.detail.goneText")}</p>
+                </Notice>
+              </div>
             ) : null}
-            {refetchError !== null ? <ProblemNotice error={refetchError} /> : null}
+            {refetchError !== null ? (
+              <div className={styles.noticeSlot}>
+                <ProblemNotice error={refetchError} />
+              </div>
+            ) : null}
             {data.emailFailure !== null ? (
-              <Notice tone="warning" title={t("forms.email.failed.title")} testId="submission-email-failure" reason={data.emailFailure.reason}>
-                <p>{t(EMAIL_FAILURES[data.emailFailure.reason] ?? "forms.email.failed.unknown")}</p>
-                {data.emailFailure.recipients !== null ? <p>{t("forms.email.failed.recipients", { count: data.emailFailure.recipients })}</p> : null}
-              </Notice>
+              <div className={styles.noticeSlot}>
+                <Notice tone="warning" title={t("forms.email.failed.title")} testId="submission-email-failure">
+                  <p>{t(EMAIL_FAILURES[data.emailFailure.reason] ?? "forms.email.failed.unknown")}</p>
+                  {data.emailFailure.recipients !== null ? <p>{t("forms.email.failed.recipients", { count: data.emailFailure.recipients })}</p> : null}
+                </Notice>
+              </div>
             ) : null}
-            <div className="forms-detail-actions" data-testid="submission-actions">
+            <div className={styles.formsDetailActions} data-testid="submission-actions">
               <Button
                 size="sm"
                 variant="quiet"
@@ -161,7 +174,7 @@ export function SubmissionDetail({
                 }}
                 isDisabled={prev === null || busy || loadingNext}
                 aria-keyshortcuts="ArrowLeft"
-                data-testid="submission-previous"
+                testId="submission-previous"
               >
                 {t("forms.detail.previous")}
               </Button>
@@ -173,28 +186,28 @@ export function SubmissionDetail({
                 isPending={loadingNext}
                 isDisabled={!canNext || busy || loadingNext}
                 aria-keyshortcuts="ArrowRight"
-                data-testid="submission-next"
+                testId="submission-next"
               >
                 {t("forms.detail.next")}
               </Button>
-              <span className="forms-detail-actions-end">
+              <span className={styles.formsDetailActionsEnd}>
                 {gone ? null : (
                   <>
                     {data.handled ? (
-                      <Button size="sm" onPress={() => onHandle(data, false)} isDisabled={busy} data-testid="submission-unhandle">
+                      <Button size="sm" onPress={() => onHandle(data, false)} isDisabled={busy} testId="submission-unhandle">
                         {t("forms.row.unhandle")}
                       </Button>
                     ) : (
-                      <Button size="sm" variant="primary" onPress={() => onHandle(data, true)} isDisabled={busy} data-testid="submission-handle">
+                      <Button size="sm" variant="primary" onPress={() => onHandle(data, true)} isDisabled={busy} testId="submission-handle">
                         {t("forms.row.handle")}
                       </Button>
                     )}
                     {data.spam && onNotSpam ? (
-                      <Button size="sm" onPress={() => onNotSpam(data)} isDisabled={busy} data-testid="submission-not-spam">
+                      <Button size="sm" onPress={() => onNotSpam(data)} isDisabled={busy} testId="submission-not-spam">
                         {t("forms.row.notSpam")}
                       </Button>
                     ) : null}
-                    <Button size="sm" variant="danger" onPress={() => onDelete(data)} isDisabled={busy} data-testid="submission-delete">
+                    <Button size="sm" variant="danger" onPress={() => onDelete(data)} isDisabled={busy} testId="submission-delete">
                       {t("forms.row.delete")}
                     </Button>
                   </>
@@ -206,18 +219,22 @@ export function SubmissionDetail({
                 <Loading label={t("forms.detail.loadingNext")} />
               </div>
             ) : null}
-            {failed ? <ProblemNotice error={problem} /> : null}
-            <h3 className="forms-detail-section">{t("forms.detail.answers")}</h3>
+            {failed ? (
+              <div className={styles.noticeSlot}>
+                <ProblemNotice error={problem} />
+              </div>
+            ) : null}
+            <h3 className={styles.formsDetailSection}>{t("forms.detail.answers")}</h3>
             {data.answers.length === 0 ? (
-              <p className="muted">{t("forms.detail.noAnswers")}</p>
+              <p className={styles.muted}>{t("forms.detail.noAnswers")}</p>
             ) : (
-              <dl className="forms-answers" lang={data.locale} data-testid="submission-answers">
+              <dl className={styles.formsAnswers} lang={data.locale} data-testid="submission-answers">
                 {data.answers.map((answer) => (
-                  <div key={answer.key} className="forms-answer" data-answer-key={answer.key}>
-                    <dt className="forms-answer-label">{answer.label || answer.name || answer.key}</dt>
-                    <dd className="forms-answer-value">
+                  <div key={answer.key} className={styles.formsAnswer} data-answer-key={answer.key}>
+                    <dt className={styles.formsAnswerLabel}>{answer.label || answer.name || answer.key}</dt>
+                    <dd className={styles.formsAnswerValue} data-testid="answer-value">
                       {(answer.agreedText !== null ? [t("forms.answer.yes")] : answerLines(answer)).map((line, i) => (
-                        <p key={i} className="forms-answer-text" dir="auto">
+                        <p key={i} className={styles.formsAnswerText} dir="auto">
                           {line}
                         </p>
                       ))}
@@ -226,7 +243,7 @@ export function SubmissionDetail({
                 ))}
               </dl>
             )}
-            <dl className="forms-facts forms-facts-small" data-testid="submission-facts">
+            <dl className={`${styles.formsFacts} ${styles.formsFactsSmall}`} data-testid="submission-facts">
               <div>
                 <dt>{t("forms.detail.state")}</dt>
                 <dd>
@@ -236,16 +253,16 @@ export function SubmissionDetail({
               </div>
               <div>
                 <dt>{t("forms.detail.received")}</dt>
-                <dd>{i18n.dateTime(data.receivedAt)}</dd>
+                <dd>{formats.dateTime(data.receivedAt)}</dd>
               </div>
               <div>
                 <dt>{t("forms.detail.language")}</dt>
-                <dd>{i18n.languageName(data.locale)}</dd>
+                <dd>{formats.languageName(data.locale)}</dd>
               </div>
               <div>
                 <dt>{t("forms.detail.deletes")}</dt>
                 <dd data-testid="submission-delete-at">
-                  {i18n.dateTime(data.deleteAt)} <span className="cell-detail">{i18n.relative(data.deleteAt)}</span>
+                  {formats.dateTime(data.deleteAt)} <span className={styles.cellDetail}>{formats.relative(data.deleteAt)}</span>
                 </dd>
               </div>
               {data.handled && data.handledAt ? (
@@ -253,9 +270,9 @@ export function SubmissionDetail({
                   <dt>{t("forms.detail.handledBy")}</dt>
                   <dd data-testid="submission-fact-handled-by">
                     {data.handledBy ? (
-                      t("forms.handledBy", { name: actorName(data.handledBy, i18n), when: i18n.dateTime(data.handledAt) })
+                      t("forms.handledBy", { name: actorName(data.handledBy), when: formats.dateTime(data.handledAt) })
                     ) : (
-                      t("forms.handledByUnknown", { when: i18n.dateTime(data.handledAt) })
+                      t("forms.handledByUnknown", { when: formats.dateTime(data.handledAt) })
                     )}
                   </dd>
                 </div>

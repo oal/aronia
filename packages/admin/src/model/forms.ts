@@ -1,7 +1,7 @@
 // What the Forms section reads and keeps in its addresses (docs/spec/13-admin.md#forms). Which forms and submissions a
 // person may see, what they may open and when submissions are deleted are the core's; this only shapes what it says.
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import type { I18n } from "../i18n/i18n.js";
+import type { AuthoringResult, Formats } from "@aronia-cms/admin-extensions";
+import type { FormsTranslate } from "../pages/forms/messages.js";
 
 export type FormItem = AuthoringResult<"forms.list">["items"][number];
 export type SubmissionSummary = AuthoringResult<"forms.listSubmissions">["items"][number];
@@ -44,22 +44,22 @@ export function summaryOfRow(row: Pick<SubmissionSummary, "summary">): { first: 
 /**
  * A received time in a few words for a list: "5 min ago", "3 h ago", "Yesterday", else the day ("29 Dec").
  */
-export function shortTime(value: string, i18n: Pick<I18n, "t" | "day">, now: number = Date.now()): string {
+export function shortTime(value: string, t: FormsTranslate, day: Formats["day"], now: number = Date.now()): string {
   const time = Date.parse(value);
   if (Number.isNaN(time)) return "";
   const diff = now - time;
   const minute = 60_000;
   const hour = 60 * minute;
-  if (diff < minute) return i18n.t("forms.time.now");
-  if (diff < hour) return i18n.t("forms.time.minutes", { count: Math.max(1, Math.floor(diff / minute)) });
+  if (diff < minute) return t("forms.time.now");
+  if (diff < hour) return t("forms.time.minutes", { count: Math.max(1, Math.floor(diff / minute)) });
   const date = new Date(time);
   const today = new Date(now);
   const yesterday = new Date(now);
   yesterday.setDate(today.getDate() - 1);
   const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-  if (sameDay(date, today)) return i18n.t("forms.time.hours", { count: Math.floor(diff / hour) });
-  if (sameDay(date, yesterday)) return i18n.t("forms.time.yesterday");
-  return i18n.day(value);
+  if (sameDay(date, today)) return t("forms.time.hours", { count: Math.floor(diff / hour) });
+  if (sameDay(date, yesterday)) return t("forms.time.yesterday");
+  return day(value);
 }
 
 /** Whether a submission is three days from deletion or less, the only time the inbox list shows it. */

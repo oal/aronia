@@ -243,6 +243,21 @@ export const NotFoundStory: Story = {
 export const SectionTabsStory: Story = { render: () => <TabsShow /> };
 /** Section tabs without counts. */
 export const SectionTabsWithoutCounts: Story = { render: () => <TabsShow withCounts={false} /> };
+/** Exact tabs are current only on their own address, not on a page below them. */
+export const SectionTabsExact: Story = {
+  render: () => (
+    <InFrame path="/forms/f1/recipients">
+      <SectionTabs
+        label="Form sections"
+        tabs={[
+          { label: "Inbox", path: ["f1"], exact: true, testId: "tab-inbox" },
+          { label: "Spam", path: ["f1", "spam"], exact: true, testId: "tab-spam" },
+        ]}
+      />
+      <p className="section-text">No tab is current on a page below them.</p>
+    </InFrame>
+  ),
+};
 
 /** More tabs than there is room for: they scroll sideways, and the one shown is in view. */
 export const SectionTabsMany: Story = { render: () => <InFrame path="/forms/f1/5"><ManyTabs /></InFrame> };

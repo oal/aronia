@@ -2,29 +2,41 @@
 // Which submissions a person may open, export or pass on comes from forms.list's `access`; the admin adds no rule of
 // its own. Answers are strangers' text and are only ever shown as text.
 import { isCancelledError, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useBlocker, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Dialog, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
-import { isAroniaError } from "@aronia-cms/client";
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { showsForms, useAccess, useAdminClient, useApp, useSessionInfo, useSite } from "../../app.js";
-import { useWidth } from "../../components/Charts.js";
-import { confirmed } from "../../confirmation.js";
-import { Icon, type IconName } from "../../components/icons.js";
-import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { NotFound } from "../../components/Shell.js";
-import { SiteMark } from "../../components/SiteMark.js";
-import { LeaveQuestion } from "../../components/LeaveQuestion.js";
-import { Toast, type ToastMessage } from "../../components/Toast.js";
-import { DocumentPage, DocumentPart, EmptyDocument } from "../../components/DocumentPage.js";
-import { Badge, Button, Notice, TextAreaField } from "../../components/ui.js";
-import { useI18n } from "../../i18n/i18n.js";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Badge,
+  Button,
+  DocumentPage,
+  DocumentPart,
+  Drawer,
+  EmptyDocument,
+  EntryLink,
+  Icon,
+  isAroniaError,
+  Loading,
+  Notice,
+  NotFound,
+  ProblemNotice,
+  SectionTabs,
+  SiteName,
+  TextAreaField,
+  Toast,
+  confirmed,
+  useActorName,
+  useAuthoring,
+  useFormats,
+  useLeaveQuestion,
+  useMe,
+  useSectionNavigate,
+  type AdminIconName,
+  type AuthoringResult,
+  type ToastMessage,
+} from "@aronia-cms/admin-extensions";
 import { deletesSoon, neighbourOf, recipientLines, showOf, shortTime, summaryOfRow, type FormItem, type FormRecipients, type InboxSearch, type InboxShow, type SubmissionSummary, type SubmissionView } from "../../model/forms.js";
-import { actorName } from "../../model/review.js";
-import { siteLabelOf } from "../../model/site.js";
-import { slugify } from "../../model/slug.js";
 import { DeleteSubmissionDialog } from "./DeleteSubmissionDialog.js";
-import { adjustFormCounts, changeSubmission, FORMS_KEY, isGoneEntry, isGoneSubmission, recipientsKey, submissionKey, submissionsKey, useFormItem, useFormsList, writeForm, type Folder } from "./queries.js";
+import styles from "./Forms.module.css";
+import { useFormsText } from "./messages.js";
+import { adjustFormCounts, changeSubmission, FORMS_KEY, isGoneEntry, isGoneSubmission, recipientsKey, submissionKey, submissionsKey, useFormItem, writeForm, type Folder } from "./queries.js";
 import { SubmissionDetail } from "./SubmissionDetail.js";
 
 /** From this width a submission opens beside the list, at about equal width; below it, over the list. */
@@ -32,14 +44,48 @@ const BESIDE = 860;
 /** How often the lists and counts are read again while the page is visible. */
 const REFRESH_MS = 60_000;
 
+/** An element's width as it is laid out, and again when it changes; null before it is known. */
+function useWidth(ref: RefObject<HTMLElement | null>): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setWidth(el.clientWidth || null);
+    read();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/** A form's title as an exported file's name: lower-case letters, digits and single hyphens. */
+function fileSlug(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/\p{Mn}/gu, "")
+    .toLowerCase()
+    .replace(/æ/g, "ae")
+    .replace(/ø/g, "o")
+    .replace(/ß/g, "ss")
+    .replace(/đ/g, "d")
+    .replace(/ł/g, "l")
+    .replace(/œ/g, "oe")
+    .replace(/þ/g, "th")
+    .replace(/ð/g, "d")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 /** Says once, at the top, why an inbox can't be read, with the number of submissions it speaks of. */
 export function ClosedInbox({ item = null }: { item?: FormItem | null }) {
-  const { t } = useI18n();
+  const t = useFormsText();
   const counts = item !== null && item.submissions !== null;
   return (
     <Notice tone="info" title={t("forms.closed.title")} testId="forms-closed">
       {counts ? (
-        <p className="forms-closed-count" data-testid="forms-closed-count">
+        <p data-testid="forms-closed-count">
           {t("forms.submissionsWord", { count: item.submissions ?? 0 })}
           {item.spam !== null && item.spam > 0 ? ` · ${t("forms.spamWord", { count: item.spam })}` : ""}
         </p>
@@ -50,96 +96,76 @@ export function ClosedInbox({ item = null }: { item?: FormItem | null }) {
 }
 
 export function FormLayout({ formId, children }: { formId: string; children?: ReactNode }) {
-  const { t, lang, number } = useI18n();
-  const access = useAccess();
-  const shown = showsForms(access.data);
-  const { item, data, isPending, isError, error } = useFormItem(formId, shown);
-  const { sites, ready } = useSite();
-  const title = item?.title || t("entry.untitled");
-  if (access.isPending) return <Loading label={t("common.loading")} />;
-  if (!shown) return <NotFound />;
-  if (isPending && data === undefined) return <Loading label={t("common.loading")} />;
+  const t = useFormsText();
+  const { item, data, isPending, isError, error } = useFormItem(formId);
+  const title = item?.title || t("forms.common.untitled");
+  if (isPending && data === undefined) return <Loading label={t("forms.common.loading")} />;
   if (item === null) {
     if (isError) {
       return (
-        <DocumentPage title={t("nav.forms")}>
+        <DocumentPage title={t("forms.title")}>
           <ProblemNotice error={error} />
         </DocumentPage>
       );
     }
     return <NotFound />;
   }
-  const site = item.site !== null && ready ? sites.find((s) => s.id === item.site) : undefined;
-  const siteName = item.site !== null && ready ? siteLabelOf(sites, item.site, lang) : null;
   const state = item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>;
   const meta = (
-    <span className="forms-form-meta">
-      {siteName !== null ? (
-        <span className="forms-form-site">
-          {site !== undefined ? <SiteMark site={site} label={siteName} size="chip" /> : null}
-          {siteName}
+    <span className={styles.formsFormMeta}>
+      {item.site !== null ? (
+        <span className={styles.formsFormSite}>
+          <SiteName site={item.site} />
         </span>
       ) : null}
       {state}
     </span>
   );
-  const tabs: { to: "/forms/$form" | "/forms/$form/spam" | "/forms/$form/recipients"; label: string; count: number | null; testId: string }[] = [
-    { to: "/forms/$form", label: t("forms.tab.inbox"), count: item.unhandled, testId: "forms-tab-inbox" },
-    { to: "/forms/$form/spam", label: t("forms.tab.spam"), count: item.spam, testId: "forms-tab-spam" },
-    ...(item.access === "whole" && !item.deleted ? [{ to: "/forms/$form/recipients" as const, label: t("forms.tab.recipients"), count: null, testId: "forms-tab-recipients" }] : []),
+  const tabs = [
+    { label: t("forms.tab.inbox"), path: [formId], count: item.unhandled, testId: "forms-tab-inbox", exact: true },
+    { label: t("forms.tab.spam"), path: [formId, "spam"], count: item.spam, testId: "forms-tab-spam", exact: true },
+    ...(item.access === "whole" && !item.deleted ? [{ label: t("forms.tab.recipients"), path: [formId, "recipients"], count: null, testId: "forms-tab-recipients", exact: true }] : []),
   ];
   return (
     <DocumentPage
       title={title}
-      trail={[{ label: t("nav.forms"), to: "/forms" }]}
-      lede={meta}
+      description={meta}
       tools={
         item.deleted ? null : (
-          <Link to="/entries/$id" params={{ id: item.id }} search={{}} className="button button-secondary button-sm" aria-label={t("forms.editFor", { title })} data-testid="forms-edit-form">
-            <Icon name="pencil" />
+          <EntryLink id={item.id} variant="secondary" size="sm" icon="pencil" aria-label={t("forms.editFor", { title })} data-testid="forms-edit-form">
             {t("forms.edit")}
-          </Link>
+          </EntryLink>
         )
       }
     >
-      <div className="forms-form-page">
-        {isError && data !== undefined ? <ProblemNotice error={error} /> : null}
+      <div className={styles.formsFormPage}>
+        {isError && data !== undefined ? (
+          <div className={styles.noticeSlot}>
+            <ProblemNotice error={error} />
+          </div>
+        ) : null}
         {item.deleted ? (
-          <Notice tone="info" testId="form-deleted-note">
-            <p>{t("forms.deletedNote")}</p>
-          </Notice>
+          <div className={styles.noticeSlot}>
+            <Notice tone="info" testId="form-deleted-note">
+              <p>{t("forms.deletedNote")}</p>
+            </Notice>
+          </div>
         ) : null}
         {item.access === "none" ? (
-          <ClosedInbox item={item} />
+          <div className={styles.noticeSlot}>
+            <ClosedInbox item={item} />
+          </div>
         ) : (
           <>
             {item.access === "locales" ? (
-              <Notice tone="info" testId="forms-locales-note">
-                <p>{t("forms.localesLimited")}</p>
-              </Notice>
+              <div className={styles.noticeSlot}>
+                <Notice tone="info" testId="forms-locales-note">
+                  <p>{t("forms.localesLimited")}</p>
+                </Notice>
+              </div>
             ) : null}
-            <nav className="tabs" aria-label={t("forms.sections")}>
-              {tabs.map((entry) => (
-                <Link
-                  key={entry.to}
-                  to={entry.to}
-                  params={{ form: formId }}
-                  search={{}}
-                  className="tab"
-                  activeOptions={{ exact: true, includeSearch: false }}
-                  activeProps={{ "aria-current": "page" }}
-                  data-testid={entry.testId}
-                >
-                  {entry.label}
-                  {entry.count === null ? null : (
-                    <span className="forms-tab-count" data-testid={`${entry.testId}-count`}>
-                      {number(entry.count)}
-                    </span>
-                  )}
-                </Link>
-              ))}
-            </nav>
-            <div className="forms-page">{children ?? <Outlet />}</div>
+            <SectionTabs label={t("forms.sections")} tabs={tabs} />
+            <div>{children}</div>
           </>
         )}
       </div>
@@ -175,14 +201,11 @@ function localDate(date: Date): string {
 }
 
 /** An icon-only row action with an accessible name and the words of its tooltip. */
-function RowAction({ icon, label, tip, onPress, disabled, testId }: { icon: IconName; label: string; tip?: string; onPress: () => void; disabled: boolean; testId: string }) {
+function RowAction({ icon, label, tip, onPress, disabled, testId }: { icon: AdminIconName; label: string; tip?: string; onPress: () => void; disabled: boolean; testId: string }) {
   return (
-    <TooltipTrigger delay={400}>
-      <Button size="sm" variant="quiet" icon={icon} className="forms-row-action" aria-label={label} onPress={onPress} isDisabled={disabled} data-testid={testId} />
-      <Tooltip className="forms-tip" placement="top">
-        {tip ?? label}
-      </Tooltip>
-    </TooltipTrigger>
+    <span className={styles.formsRowAction}>
+      <Button size="sm" variant="quiet" icon={icon} aria-label={label} tip={tip ?? label} onPress={onPress} isDisabled={disabled} testId={testId} />
+    </span>
   );
 }
 
@@ -213,9 +236,9 @@ interface Wish {
 
 /** The filters, the export, the toast, write errors and focus, kept while the list below changes with the form and filter. */
 function SubmissionsPage({ formId, folder, show }: { formId: string; folder: Folder; show: InboxShow }) {
-  const { t } = useI18n();
-  const { api } = useApp();
-  const navigate = useNavigate();
+  const t = useFormsText();
+  const api = useAuthoring();
+  const navigate = useSectionNavigate();
   const { item } = useFormItem(formId);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -230,8 +253,8 @@ function SubmissionsPage({ formId, folder, show }: { formId: string; folder: Fol
     setExportProblem(null);
     try {
       const blob = await api.call("forms.exportSubmissions", { form: formId, spam: folder === "spam" });
-      const title = item?.title || t("nav.forms");
-      saveFile(blob, `${slugify(title) || "form"}-${localDate(new Date())}.csv`);
+      const title = item?.title || t("forms.title");
+      saveFile(blob, `${fileSlug(title) || "form"}-${localDate(new Date())}.csv`);
       say(t("forms.exported"));
     } catch (error) {
       if (isGoneEntry(error)) say(t("forms.exportGone"));
@@ -241,23 +264,17 @@ function SubmissionsPage({ formId, folder, show }: { formId: string; folder: Fol
     }
   };
   return (
-    <div className="forms-view">
-      <div className="forms-toolbar">
+    <div className={styles.formsView}>
+      <div className={styles.formsToolbar}>
         {folder === "inbox" ? (
-          <div className="forms-filters" role="group" aria-label={t("forms.filter.label")}>
+          <div className={styles.formsFilters} role="group" aria-label={t("forms.filter.label")}>
             {(["unhandled", "handled", "all"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
-                className="forms-filter"
+                className={styles.formsFilter}
                 aria-pressed={show === option}
-                onClick={() =>
-                  void navigate({
-                    to: "/forms/$form",
-                    params: { form: formId },
-                    search: option === "unhandled" ? {} : { show: option },
-                  })
-                }
+                onClick={() => navigate([formId], option === "unhandled" ? {} : { show: option })}
                 data-testid={`forms-filter-${option}`}
               >
                 {t(`forms.filter.${option}`)}
@@ -268,7 +285,7 @@ function SubmissionsPage({ formId, folder, show }: { formId: string; folder: Fol
           <span />
         )}
         {item?.access === "whole" ? (
-          <Button size="sm" onPress={() => void exportCsv()} isDisabled={exporting} data-testid="forms-export">
+          <Button size="sm" onPress={() => void exportCsv()} isDisabled={exporting} testId="forms-export">
             {exporting ? t("forms.exporting") : t("forms.export")}
           </Button>
         ) : null}
@@ -320,12 +337,12 @@ function SubmissionsView({
   onFocusDone: () => void;
   item: FormItem | null;
 }) {
-  const i18n = useI18n();
-  const { t, languageName, relative } = i18n;
-  const { api } = useApp();
+  const t = useFormsText();
+  const formats = useFormats();
+  const actorName = useActorName();
+  const api = useAuthoring();
+  const me = useMe();
   const client = useQueryClient();
-  const session = useSessionInfo();
-  const adminClient = useAdminClient();
   const box = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const lastFocused = useRef<HTMLElement | null>(null);
@@ -501,9 +518,7 @@ function SubmissionsView({
           adjustFormCounts(client, formId, { unhandled: unhandledBy });
           if (handled) {
             const at = new Date().toISOString();
-            const user = session?.user;
-            const actor = user ? { kind: "user" as const, id: user.id, client: adminClient, name: user.name } : null;
-            changeSubmission(client, formId, id, { handled: true, handledBy: actor, handledAt: at });
+            changeSubmission(client, formId, id, { handled: true, handledBy: me, handledAt: at });
           } else {
             changeSubmission(client, formId, id, { handled: false, handledBy: null, handledAt: null });
           }
@@ -696,81 +711,82 @@ function SubmissionsView({
         onNotSpam={(view) => void notSpam(view, true)}
         busy={busyId === opened.id || loadingNext}
         problem={detailProblem}
+        inDrawer={!beside}
       />
     );
 
   return (
-    <div ref={box} className="forms-view-body">
-      <h2 ref={heading} id={headingId} tabIndex={-1} className="section-title forms-list-heading">
+    <div ref={box} className={styles.formsViewBody}>
+      <h2 ref={heading} id={headingId} tabIndex={-1} className={`${styles.sectionTitle} ${styles.formsListHeading}`}>
         {folder === "spam" ? t("forms.tab.spam") : t("forms.inbox.heading")}
       </h2>
       {listProblem ? <ProblemNotice error={listProblem} /> : null}
       {query.data === undefined ? (
         query.isPending ? (
-          <Loading label={t("common.loading")} />
+          <Loading label={t("forms.common.loading")} />
         ) : (
           <ProblemNotice error={query.error} />
         )
       ) : (
         <>
           {query.isError && problem === null ? <ProblemNotice error={query.error} /> : null}
-          <div className={beside && opened !== null ? "forms-submissions forms-submissions-beside" : "forms-submissions"} aria-busy={query.isPlaceholderData}>
+          <div className={beside && opened !== null ? `${styles.formsSubmissions} ${styles.formsSubmissionsBeside}` : styles.formsSubmissions} aria-busy={query.isPlaceholderData}>
             <div>
               {items.length === 0 ? (
                 query.isFetchingNextPage ? (
-                  <Loading label={t("common.loading")} />
+                  <Loading label={t("forms.common.loading")} />
                 ) : query.hasNextPage ? null : (
                   <EmptyDocument icon="inbox" title={emptyTitle} />
                 )
               ) : (
-                <ul className="history-list forms-inbox-list" aria-labelledby={headingId} data-testid="forms-submission-list">
+                <ul className={`${styles.historyList} ${styles.formsInboxList}`} aria-labelledby={headingId} data-testid="forms-submission-list">
                   {items.map((row) => {
                     const { first, rest } = summaryOfRow(row);
                     const firstText = first || t("forms.noText");
                     const unhandled = folder === "inbox" && !row.handled;
                     const parts: ReactNode[] = [];
                     const push = (node: ReactNode) => {
-                      if (parts.length > 0) parts.push(<span key={`sep-${parts.length}`} className="forms-row-sep" aria-hidden="true"> · </span>);
+                      if (parts.length > 0) parts.push(<span key={`sep-${parts.length}`} className={styles.formsRowSep} data-testid="row-sep" aria-hidden="true"> · </span>);
                       parts.push(node);
                     };
                     if (row.handled) {
                       push(
-                        <span key="handled" className="forms-row-handled" data-testid="row-handled-by">
-                          {row.handledBy ? t("forms.handledByShort", { name: actorName(row.handledBy, i18n) }) : t("forms.state.handled")}
+                        <span key="handled" data-testid="row-handled-by">
+                          {row.handledBy ? t("forms.handledByShort", { name: actorName(row.handledBy) }) : t("forms.state.handled")}
                         </span>,
                       );
                     }
-                    if (rest) push(<span key="rest" className="forms-row-rest">{rest}</span>);
-                    if (showLanguage) push(<span key="language" className="forms-row-lang">{languageName(row.locale)}</span>);
-                    if (deletesSoon(row.deleteAt)) push(<span key="deletes" className="forms-row-deletes">{t("forms.deletesAt", { when: relative(row.deleteAt) })}</span>);
+                    if (rest) push(<span key="rest" className={styles.formsRowRest} data-testid="row-rest">{rest}</span>);
+                    if (showLanguage) push(<span key="language">{formats.languageName(row.locale)}</span>);
+                    if (deletesSoon(row.deleteAt)) push(<span key="deletes" className={styles.formsRowDeletes}>{t("forms.deletesAt", { when: formats.relative(row.deleteAt) })}</span>);
                     const current = opened?.id === row.id;
                     return (
-                      <li key={row.id} className={current ? "history-item forms-row forms-row-current" : "history-item forms-row"} data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"}>
+                      <li key={row.id} className={`${styles.historyItem} ${styles.formsRow}${current ? ` ${styles.formsRowCurrent}` : ""}`} data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"} data-current={current ? "true" : undefined}>
                         <button
                           type="button"
                           id={`forms-open-${row.id}`}
-                          className="history-pick forms-row-open"
+                          className={`${styles.historyPick} ${styles.formsRowOpen}`}
                           onClick={() => openSubmission(row)}
                           data-testid={`open-${row.id}`}
                           aria-current={current ? "true" : undefined}
                         >
-                          <span className="forms-row-main">
-                            <span className="forms-row-head">
-                              {unhandled ? <span className="forms-row-dot" aria-hidden="true" /> : null}
-                              <span className={unhandled ? "forms-row-first forms-row-first-unhandled" : "forms-row-first"} data-testid="row-first">
+                          <span className={styles.formsRowMain}>
+                            <span className={styles.formsRowHead}>
+                              {unhandled ? <span className={styles.formsRowDot} data-testid="row-dot" aria-hidden="true" /> : null}
+                              <span className={unhandled ? `${styles.formsRowFirst} ${styles.formsRowFirstUnhandled}` : styles.formsRowFirst} data-testid="row-first">
                                 {firstText}
                               </span>
-                              <span className="forms-row-time" data-testid="row-time">
-                                {shortTime(row.receivedAt, i18n)}
+                              <span className={styles.formsRowTime} data-testid="row-time">
+                                {shortTime(row.receivedAt, t, formats.day)}
                               </span>
                               {row.emailFailure !== null ? (
-                                <span className="forms-row-email" data-testid="row-email-failed" title={t("forms.row.emailFailed")}>
+                                <span className={styles.formsRowEmail} data-testid="row-email-failed" title={t("forms.row.emailFailed")}>
                                   <Icon name="alert" />
-                                  <span className="visually-hidden">{t("forms.row.emailFailed")}</span>
+                                  <span className={styles.visuallyHidden}>{t("forms.row.emailFailed")}</span>
                                 </span>
                               ) : null}
                             </span>
-                            {parts.length > 0 ? <span className="forms-row-second" data-testid="row-second">{parts}</span> : null}
+                            {parts.length > 0 ? <span className={styles.formsRowSecond} data-testid="row-second">{parts}</span> : null}
                           </span>
                         </button>
                         {folder === "spam" ? (
@@ -798,7 +814,7 @@ function SubmissionsView({
                 </ul>
               )}
               {query.hasNextPage ? (
-                <div className="load-more">
+                <div className={styles.loadMore}>
                   <Button
                     onPress={() => {
                       onProblem(null);
@@ -807,9 +823,9 @@ function SubmissionsView({
                       });
                     }}
                     isDisabled={query.isFetchingNextPage}
-                    data-testid="forms-more"
+                    testId="forms-more"
                   >
-                    {query.isFetchingNextPage ? t("common.loading") : t("forms.more")}
+                    {query.isFetchingNextPage ? t("forms.common.loading") : t("forms.more")}
                   </Button>
                 </div>
               ) : null}
@@ -819,14 +835,9 @@ function SubmissionsView({
         </>
       )}
       {!beside && opened !== null && width !== null ? (
-        <ModalOverlay className="modal-overlay drawer-overlay" isOpen onOpenChange={(open) => (open ? undefined : closeSubmission())} isDismissable>
-          <Modal className="drawer forms-drawer">
-            <Dialog className="forms-drawer-dialog" aria-labelledby="forms-submission-title">
-              {detail}
-              <Toast message={!beside && opened !== null ? toast : null} onClose={onToastClose} />
-            </Dialog>
-          </Modal>
-        </ModalOverlay>
+        <Drawer labelledBy="forms-submission-title" onClose={closeSubmission}>
+          {detail}
+        </Drawer>
       ) : null}
       <DeleteSubmissionDialog
         formId={formId}
@@ -836,14 +847,14 @@ function SubmissionsView({
         onDeleted={onDeleted}
         onGone={onGone}
       />
-      <Toast message={beside || opened === null ? toast : null} onClose={onToastClose} />
+      <Toast message={toast} onClose={onToastClose} />
     </div>
   );
 }
 
 export function FormRecipientsTab({ formId }: { formId: string }) {
-  const { t } = useI18n();
-  const { api } = useApp();
+  const t = useFormsText();
+  const api = useAuthoring();
   const client = useQueryClient();
   const { item, data: formsData } = useFormItem(formId);
   const allowed = item?.access === "whole" && !item.deleted;
@@ -873,14 +884,12 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
       setExpected(server);
     }
   }, [server, edited, conflict]);
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => allowed && edited && next.pathname !== current.pathname,
-    enableBeforeUnload: () => allowed && edited,
-    withResolver: true,
+  useLeaveQuestion(allowed && edited, {
+    title: t("forms.recipients.leave.title"),
+    text: t("forms.recipients.leave.text"),
+    stay: t("forms.recipients.leave.stay"),
+    leave: t("forms.recipients.leave.go"),
   });
-  useEffect(() => {
-    if (!allowed && blocker.status === "blocked") blocker.reset?.();
-  }, [allowed, blocker]);
   if (item !== null && item.access !== "whole") {
     return (
       <Notice tone="info" title={t("forms.wholeOnly.title")} testId="forms-recipients-closed">
@@ -953,16 +962,16 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
   return (
     <>
       <DocumentPart id="forms-recipients-title" title={t("forms.tab.recipients")}>
-        <div className="forms-recipients" data-testid="forms-recipients">
-          <p className="section-text">{t("forms.recipients.text")}</p>
+        <div className={styles.formsRecipients} data-testid="forms-recipients">
+          <p className={styles.sectionText}>{t("forms.recipients.text")}</p>
       {query.data === undefined ? (
         query.isPending && allowed ? (
-          <Loading label={t("common.loading")} />
+          <Loading label={t("forms.common.loading")} />
         ) : query.isError ? (
           <ProblemNotice error={query.error} />
         ) : null
       ) : (
-        <div className="forms-recipients-form">
+        <div className={styles.formsRecipientsForm}>
           {query.isError ? <ProblemNotice error={query.error} /> : null}
           {conflictList !== null ? (
             <Notice tone="warning" title={t("forms.recipients.conflict")} testId="forms-recipients-conflict">
@@ -994,7 +1003,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
           {problem !== null ? (
             <ProblemNotice error={problem}>
               {lineErrors.length > 0 ? (
-                <ul className="forms-field-errors">
+                <ul className={styles.formsFieldErrors}>
                   {lineErrors.map((line, index) => (
                     <li key={index}>{line}</li>
                   ))}
@@ -1002,8 +1011,8 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
               ) : null}
             </ProblemNotice>
           ) : null}
-            <div className="forms-recipients-actions">
-              <Button variant="primary" onPress={() => void save()} isPending={saving} isDisabled={saving || text === null} data-testid="forms-recipients-save">
+            <div className={styles.formsRecipientsActions}>
+              <Button variant="primary" onPress={() => void save()} isPending={saving} isDisabled={saving || text === null} testId="forms-recipients-save">
                 {t("forms.recipients.save")}
               </Button>
             </div>
@@ -1012,7 +1021,6 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
         </div>
       </DocumentPart>
       <Toast message={toast} onClose={() => setToast(null)} />
-      <LeaveQuestion isOpen={blocker.status === "blocked"} title={t("forms.recipients.leave.title")} text={t("forms.recipients.leave.text")} stay={t("forms.recipients.leave.stay")} leave={t("forms.recipients.leave.go")} onStay={() => blocker.reset?.()} onLeave={() => blocker.proceed?.()} testId="recipients-leave" />
     </>
   );
 }

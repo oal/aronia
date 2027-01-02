@@ -749,6 +749,19 @@ describe("SectionTabs", () => {
       <SectionTabs
         label="Form sections"
         tabs={[
+          { label: "Inbox", path: ["f1"], exact: true, testId: "tab-inbox" },
+          { label: "Spam", path: ["f1", "spam"], exact: true, testId: "tab-spam" },
+        ]}
+      />,
+      "/forms/f1/recipients",
+    );
+    const exactNav = await screen.findByRole("navigation", { name: "Form sections" });
+    expect(exactNav.querySelectorAll('[aria-current="page"]')).toHaveLength(0);
+    cleanup();
+    renderSection(
+      <SectionTabs
+        label="Form sections"
+        tabs={[
           { label: "Inbox", path: ["f1"], testId: "tab-inbox" },
           { label: "Spam", path: ["f1", "spam"], testId: "tab-spam" },
         ]}

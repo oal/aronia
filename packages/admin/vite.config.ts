@@ -100,6 +100,12 @@ export function importMapPlugin(): Plugin {
 export default defineConfig({
   base: "/admin/",
   plugins: [sharedReactExportsPlugin(), react(), importMapPlugin()],
+  // Forms imports the public API by name; in the admin's own build that is the runtime in src/extensions/runtime.tsx.
+  resolve: {
+    alias: {
+      "@aronia-cms/admin-extensions": here("./src/extensions/runtime.tsx"),
+    },
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

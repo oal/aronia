@@ -1,9 +1,7 @@
 // The Forms section's shared reads and query-cache changes. After a change the forms' counts and the open list are
 // kept right in the cache, so moving between the forms and an inbox asks the host nothing more.
 import { useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { isAroniaError } from "@aronia-cms/client";
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp } from "../../app.js";
+import { isAroniaError, useAuthoring, type AuthoringResult } from "@aronia-cms/admin-extensions";
 import type { FormItem, InboxShow, SubmissionList, SubmissionSummary, SubmissionView } from "../../model/forms.js";
 
 export const FORMS_KEY = ["forms", "list"] as const;
@@ -66,7 +64,7 @@ const running = new WeakMap<QueryClient, { writes: number; all: boolean; lists: 
 
 /** Every form the person reads, with its counts. */
 export function useFormsList(enabled = true) {
-  const { api } = useApp();
+  const api = useAuthoring();
   return useQuery({
     queryKey: FORMS_KEY,
     enabled,

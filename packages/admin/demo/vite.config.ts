@@ -12,6 +12,11 @@ export default defineConfig({
   base: "./",
   publicDir: here("public"),
   plugins: [react()],
+  resolve: {
+    alias: {
+      "@aronia-cms/admin-extensions": here("../src/extensions/runtime.tsx"),
+    },
+  },
   build: {
     outDir: here("../../../artifacts/admin-demo"),
     emptyOutDir: true,
