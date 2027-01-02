@@ -157,7 +157,7 @@ step "Starting the sample host at $CMS"
   cd samples/Example.Cms
   ASPNETCORE_ENVIRONMENT=Development \
   ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
-  "Aronia__Authoring__DevelopmentToken=$TOKEN" \
+  Aronia__Authoring__DevelopmentToken="$TOKEN" \
   Aronia__Plans__DryRunStepLimit=3 Aronia__Plans__ChunkSize=2 Aronia__Worker__RunInterval=00:00:00.500 \
   Blobs__Root="$WORK/blobs" Aronia__Media__StagingDirectory="$WORK/staging" \
   Aronia__Sites__main__Origin="https://www.example.com" Aronia__Sites__main__Aliases__0="example.com" \

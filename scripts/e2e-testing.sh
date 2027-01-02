@@ -90,7 +90,7 @@ done
   cd samples/Example.Cms
   ASPNETCORE_ENVIRONMENT=Development \
   ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
-  "Aronia__Authoring__DevelopmentToken=$TOKEN" \
+  Aronia__Authoring__DevelopmentToken="$TOKEN" \
   Blobs__Root="$WORK/blobs" Aronia__Media__StagingDirectory="$WORK/staging" \
   exec dotnet bin/Debug/net10.0/Example.Cms.dll --urls "$CMS"
 ) >"$WORK/cms.log" 2>&1 &
