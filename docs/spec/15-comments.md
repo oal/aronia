@@ -99,6 +99,13 @@ somebody who may read them. With a [webhook](10-platform.md#webhooks) on `commen
 - The bar's comment button shows how many are open on the page and opens the tab. On a phone the panel's button leads there.
 - **The marks can be hidden**, which is remembered in the browser.
 - A comment that waits for a changeset says which, with the changeset's teal. One whose text has changed shows the old quote.
-- **The marks never touch the site's page**: its elements stay as they are, so hydration does too. The page reports a selection only after the person's own act in the frame,
+- **The marks never touch the site's page**: its elements stay as they are, so hydration does too. The browser tints the words itself (CSS custom
+  highlights), so a mark moves, is clipped and is covered with its text; a browser without them gets boxes over the page. A marker carries who wrote, never
+  the comment's text. The page reports a selection only after the person's own act in the frame,
   and only text whose address the page carries gets a quote. Anywhere else the comment is about the entry.
-- Without a page (an author, a menu, an overlay from before comments) the thread opens from the list and the entry's form.
+- Without a page (an author, a menu, an overlay from before comments) the thread opens from the list, and says which words it is about.
+- **The keys** Ctrl+Alt+M (⌘⌥M on a Mac) comment on what is selected, or on the whole page. A double-click offers **Comment** beside **Edit this**.
+- What is typed belongs to its words or its thread. It is kept when the thread closes and through signing in again, until it is sent or canceled.
+- **A thread stays open when somebody else resolves or deletes its comment**, and says so. A half-written answer can still be sent to a resolved one, and copied
+  from a deleted one, whose text is gone.
+- Text whose change can't be told (`textChanged` null) is shown as it is, without saying so.

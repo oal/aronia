@@ -6,6 +6,7 @@
 // and the drawer with its focus and its caret, and is never drawn twice.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BarSlot, useCompactBar } from "../components/frame.js";
+import { PageComments } from "../comments/PageComments.js";
 import { Loading } from "../components/Problem.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PreviewPlace } from "../api.js";
@@ -359,6 +360,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
           <div className="editor-slot" ref={setStrip} />
         </div>
         {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={stage === "file" ? null : !page ? "text" : pageShows ? "page" : null} /> : null}
+        <PageComments channel={channel} mode={chrome.mode} page={page && paneMade && !covered} away={away !== null} />
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
           {announcement}
         </div>

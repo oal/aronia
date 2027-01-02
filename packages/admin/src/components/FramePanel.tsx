@@ -1,5 +1,5 @@
 // The panel on the left of every page (docs/spec/13-admin.md#structure): where a person picks. Its tabs are the site with
-// its pages (SiteTab.tsx), today, and the assistant where this host has one and the person may use it; its foot has Statistics,
+// its pages (SiteTab.tsx), today, the comments on content, and the assistant where this host has one and the person may use it; its foot has Statistics,
 // People and System, for those who have them, and the person. From 1180 px it stands beside the page, open until the
 // person closes it, and is remembered per person (model/panel.ts). Below that it lies over the page, closed until it is
 // opened, and closes when something is picked. A tab is drawn when it is first shown and kept from then on, hidden while
@@ -7,10 +7,12 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref, type UIEvent } from "react";
 import { Button as AriaButton } from "react-aria-components";
-import { useSessionInfo } from "../app.js";
+import { mayRun, useAccess, useSessionInfo } from "../app.js";
 import { AssistantPanel } from "../assistant/AssistantPanel.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { useWaitsWords, WaitsMark } from "../assistant/Waits.js";
+import { useComments } from "../comments/CommentsProvider.js";
+import { CommentsTab } from "../comments/CommentsTab.js";
 import { tabIds, TabBar, useMediaQuery, type TabItem } from "../editor/preview/layout.js";
 import { useI18n } from "../i18n/i18n.js";
 import { FIRST_PANEL, readPanel, writePanel, type PanelChoice, type PanelTab } from "../model/panel.js";
@@ -44,6 +46,9 @@ export function usePanel(): PanelState {
   const user = useSessionInfo()?.user.id ?? null;
   const assistant = useAssistantIfAny();
   const available = assistant?.available ?? false;
+  // Until what the person may do is read the tab is left out, and the choice of it kept.
+  const access = useAccess().data;
+  const comments = access !== undefined && mayRun(access, "comments.list");
   // The assistant may be open already: the frame shows it then.
   const asked = assistant?.open ?? false;
   const beside = useMediaQuery(PANEL_BESIDE);
@@ -72,9 +77,9 @@ export function usePanel(): PanelState {
     setChoice(first);
   }, [user]);
   const [lent, setLent] = useState<PanelTab | null>(null);
-  const tab: PanelTab = lent ?? (choice.tab === "assistant" && !available ? "site" : choice.tab);
+  const tab: PanelTab = lent ?? ((choice.tab === "assistant" && !available) || (choice.tab === "comments" && !comments) ? "site" : choice.tab);
   const open = beside ? choice.open : over;
-  const tabs = useMemo<readonly PanelTab[]>(() => (available ? ["site", "today", "assistant"] : ["site", "today"]), [available]);
+  const tabs = useMemo<readonly PanelTab[]>(() => ["site", "today", ...(comments ? (["comments"] as const) : []), ...(available ? (["assistant"] as const) : [])], [available, comments]);
 
   // Whether the panel is open over the page isn't remembered: it starts closed there each time.
   const show = useCallback(
@@ -129,7 +134,9 @@ export function usePanel(): PanelState {
   return { open, beside, tab, tabs, setOpen, select, restore, lend };
 }
 
-const TAB_LABELS = { site: "panel.site", today: "panel.today", assistant: "assistant.open" } as const;
+const TAB_LABELS = { site: "panel.site", today: "panel.today", comments: "comments.tab", assistant: "assistant.open" } as const;
+
+const TAB_ICONS = { site: "site", today: "clock", comments: "comment", assistant: "spark" } as const;
 
 export interface FramePanelProps {
   ref?: Ref<HTMLElement>;
@@ -155,10 +162,18 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
   const waits = useAssistantIfAny()?.waits ?? null;
   const words = useWaitsWords(waits);
   const [finding, setFinding] = useState(false);
+  const openComments = useComments()?.site.total ?? 0;
+  const number = (shown: number | string, words: string) => ({ drawn: <span className="tab-number">{shown}</span>, words });
+  const markOf = (id: PanelTab): NonNullable<TabItem<PanelTab>["mark"]> | null => {
+    if (id === "today") return waiting.count === null ? null : number(waiting.count, t("today.tab", { count: waiting.count }));
+    if (id === "comments") return openComments === 0 ? null : number(openComments > 99 ? "99+" : openComments, t("comments.tab.open", { count: openComments }));
+    return id === "assistant" && waits !== null && words !== null ? { drawn: <WaitsMark waits={waits} />, words } : null;
+  };
   const items: TabItem<PanelTab>[] = panel.tabs.map((id) => ({
     id,
     label: t(TAB_LABELS[id]),
-    mark: id === "assistant" && waits !== null && words !== null ? { drawn: <WaitsMark waits={waits} />, words } : id === "today" && waiting.count !== null ? { drawn: <span className="tab-number">{waiting.count}</span>, words: t("today.tab", { count: waiting.count }) } : null,
+    small: TAB_ICONS[id],
+    mark: markOf(id),
   }));
   const root = useRef<HTMLElement>(null);
   useImperativeHandle(ref, () => root.current!, []);
@@ -207,13 +222,15 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
         return (
           <div key={id} id={ids.panel} className="side-panel-body" data-tab={id} role="tabpanel" aria-labelledby={ids.tab} hidden={id !== tab}>
             {id === "site" && drawn.current.has(id) ? <Find find={find} finding={finding} onFinding={setFinding} onPick={onPick} onToday={() => panel.select("today")} /> : null}
-            {id === "assistant" ? null : <div className="panel-slot" ref={slotRef(id)} hidden={id === "site" && finding} />}
+            {id === "assistant" || id === "comments" ? null : <div className="panel-slot" ref={slotRef(id)} hidden={id === "site" && finding} />}
             {!drawn.current.has(id) ? null : id === "site" ? (
               <div className="site-tab" hidden={finding || taken}>
                 <SiteTab shown={open && id === tab && !finding && !taken} onPick={onPick} />
               </div>
             ) : id === "today" ? (
               <Today shown={open && id === tab} waiting={waiting} onPick={onPick} />
+            ) : id === "comments" ? (
+              <CommentsTab shown={open && id === tab} />
             ) : (
               <AssistantPanel variant="tab" shown={open && id === tab} onClose={onClose} />
             )}

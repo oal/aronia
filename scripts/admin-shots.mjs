@@ -68,6 +68,7 @@ export const E2E_FLOWS = {
   forms: { fns: ["formsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
   extensions: { fns: ["extensionsFlow"] },
+  comments: { fns: ["commentsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
   "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes", only: ["m15b"] },
   m22b: { fns: ["m22bFlow"], phase: "assistant", article: true },
@@ -89,7 +90,7 @@ export const E2E_PARTS = {
   article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22", "phone"],
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
-  changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times"],
+  changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times", "comments"],
   fields: ["m18c", "m23", "week", "statistics", "matched", "forms", "extensions"],
 };
 
@@ -11810,6 +11811,208 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await until("what Anna wrote after scheduling isn't in the shared draft", async () => (await asDev("GET", `entries/${tours}?locale=en`)).fields.summary === "On skis from February, with a guide.");
   ok("after scheduling, the next edit is saved in the shared draft, and a line says so with the way to the changeset");
   await Promise.all([ingrid.context.close(), anna.context.close()]);
+  return written;
+}
+
+/**
+ * Comments on content (docs/spec/15-comments.md), in the sample site's own overlay: words selected on the page and commented on, the
+ * thread answered, the comment marked fixed in a changeset through the API and seen so without a reload, and resolved when that is
+ * published. The list and its walk, the keys, a double-click's two offers, a picture, and the sheet on a phone in Norwegian and dark.
+ */
+export async function commentsFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const serving = "Serve it with good bread and butter.";
+  const article = (
+    await asDev("POST", "entries", {
+      type: "article",
+      site: "main",
+      locale: "en",
+      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", publishedOn: "2026-12-14", kind: "guide", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`), sections: [{ type: "hero", fields: { headline: "More soups", callToAction: { kind: "external", href: "https://example.com/soups" } } }] },
+    })
+  ).entry.id;
+  await asDev("POST", `entries/${article}/publish`, {});
+  const listed = async (query = "") => (await asDev("GET", `comments?entry=${article}${query}`)).items;
+
+  const start = async (options) => {
+    const a = await open({ storageState, ...options });
+    await a.page.goto(`${host}/admin/entries/${article}?locale=${options.locale ?? "en"}&mode=browse`);
+    await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page on the stage didn't load"));
+    const site = a.page.frameLocator('[data-testid="preview-frame"]');
+    await site.locator("html[data-aronia-overlay]").waitFor({ state: "attached", timeout: 15_000 }).catch(() => fail("the page has no overlay"));
+    return { ...a, site, thread: a.page.getByTestId("comment-thread"), popover: a.page.getByTestId("comment-popover"), marker: site.locator("#aronia-comments .marker") };
+  };
+  const shown = (locator, what) => locator.waitFor({ timeout: 10_000 }).catch(() => fail(what));
+  const gone = (locator, what) => locator.waitFor({ state: "detached", timeout: 10_000 }).catch(() => fail(what));
+
+  // 1. Words chosen with the mouse, commented on, and answered.
+  const a = await start({ viewport: { width: 1360, height: 820 } });
+  const words = a.site.locator("p", { hasText: serving });
+  await words.scrollIntoViewIfNeeded();
+  const line = (await words.boundingBox()) ?? fail("the text to comment on isn't on the page");
+  await words.dragTo(words, { sourcePosition: { x: 3, y: Math.min(12, line.height / 2) }, targetPosition: { x: 160, y: Math.min(12, line.height / 2) } });
+  const here = a.page.getByTestId("comment-here");
+  await shown(here, "selecting words on the page offered no Comment");
+  await shoot(a.page, "selected-en-light-desktop");
+  await here.click();
+  await until("the composer didn't take the focus", () => a.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "comment-new"));
+  await a.page.keyboard.type("Which bread goes with it?");
+  await check(a.page, a.errors, "a new comment (en, light, desktop)");
+  await shoot(a.page, "composer-en-light-desktop");
+  await a.page.keyboard.press("Control+Enter");
+  await shown(a.thread, "the comment wasn't written");
+  const [comment] = await listed();
+  const { path, quote } = comment?.anchor ?? fail("the API lists no comment on the article");
+  if (path !== "body" || !quote || !serving.includes(quote)) fail(`the comment is on ${path} at "${quote}", not on words of the article's text`);
+  await shown(a.marker, "the page shows no marker for the comment");
+  await a.page.getByTestId("comment-reply").fill("A sourdough. I'll write that.");
+  await a.page.getByTestId("comment-reply-send").click();
+  await until("the answer isn't in the comment", async () => (await listed())[0]?.replies?.length === 1);
+  await shown(a.thread.getByText("A sourdough. I'll write that."), "the answer isn't in the thread");
+  await check(a.page, a.errors, "a comment's thread (en, light, desktop)");
+  await shoot(a.page, "thread-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await gone(a.popover, "Escape left the thread open");
+  // The site's elements are what they were without the marks, and React found them as the server rendered them.
+  const rendered = () => a.site.locator("body").evaluate((body) => {
+    const copy = body.cloneNode(true);
+    for (const own of copy.querySelectorAll("[data-aronia-ui]")) own.remove();
+    return copy.innerHTML;
+  });
+  const marked = await rendered();
+  const marks = (on) => a.page.getByTestId("comments-tab").getByRole("checkbox", { name: "Show comments on the page" }).setChecked(on, { force: true });
+  await a.page.getByTestId("comments-button").click();
+  await marks(false);
+  await gone(a.marker, "the marker stayed when the marks were hidden");
+  if ((await rendered()) !== marked) fail("the marks changed the site's own elements");
+  await marks(true);
+  await shown(a.marker, "the marker didn't come back with the marks");
+  await a.page.getByTestId("comments-button").click();
+  const hydration = a.errors.filter((e) => /hydrat|React error #(418|421|423|425)/i.test(e));
+  if (hydration.length > 0) fail(`the page with marks wasn't hydrated as rendered: ${hydration[0]}`);
+  ok("words selected on the page were commented on and answered, and the page marks them without a change to its elements");
+
+  // 2. What isn't text: a link's label is quoted too, and nobody says that it has changed. Dragging a link moves the link, so its
+  // words are selected the way the browser's own Select all would, and the keys open the composer from inside the page.
+  const button = a.site.locator("a.button", { hasText: "example.com/soups" });
+  await button.scrollIntoViewIfNeeded();
+  await button.evaluate((link) => {
+    link.focus();
+    link.ownerDocument.getSelection().selectAllChildren(link);
+  });
+  await shown(here, "selecting a link's label offered no Comment");
+  await a.page.keyboard.press("Control+Alt+KeyM");
+  await until("the keys didn't open the composer from the page", () => a.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "comment-new"));
+  await a.page.keyboard.type("Does this page exist yet?");
+  await a.page.keyboard.press("Control+Enter");
+  await shown(a.thread.getByText("Does this page exist yet?"), "the comment on a link wasn't taken");
+  const linked = (await listed()).find((c) => c.body === "Does this page exist yet?") ?? fail("the API doesn't list the comment on a link");
+  if (!/^sections\[.+\]\.callToAction$/.test(linked.anchor.path ?? "") || linked.anchor.quote !== "https://example.com/soups" || linked.textChanged !== null)
+    fail(`the comment on a link is ${JSON.stringify(linked.anchor)}, textChanged ${linked.textChanged}`);
+  if (await a.page.getByTestId("comment-text-changed").count()) fail("the thread says that a link's label has changed, which nobody compared");
+
+  // A session that ends while somebody writes: they sign in again, and find what they wrote.
+  await a.page.getByTestId("comment-reply").fill("It does, since Monday");
+  const replies = "**/api/authoring/v1/comments/*/replies";
+  const cookies = await a.context.cookies();
+  await a.context.clearCookies();
+  await a.page.route(replies, (route) => route.fulfill({ status: 401, contentType: "application/json", body: "{}" }));
+  const signIn = a.page.waitForURL(/\/oauth\/signin/, { timeout: 15_000 }).catch(() => fail(`an ended session didn't lead to the sign-in page, but to ${a.page.url()}`));
+  await a.page.getByTestId("comment-reply-send").click();
+  await signIn;
+  await a.page.unroute(replies);
+  await a.context.addCookies(cookies);
+  await a.page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page didn't load after signing in"));
+  await a.page.getByTestId("comments-button").click();
+  const row = (id) => a.page.locator(`[data-testid="comment-row"][data-comment="${id}"]`);
+  await row(linked.id).getByRole("button").click();
+  await shown(a.thread, "the row didn't open its thread");
+  if ((await a.page.getByTestId("comment-reply").inputValue()) !== "It does, since Monday") fail("what was being written is gone after signing in again");
+
+  // Somebody else deletes the comment meanwhile: the thread says so and keeps the answer.
+  await asDev("POST", `comments/${linked.id}/delete`, {});
+  await shown(a.page.getByTestId("comment-gone"), "the thread doesn't say that its comment was deleted");
+  await until("the focus was lost with the comment", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="comment-popover"]') !== null));
+  await check(a.page, a.errors, "a thread whose comment was deleted (en, light, desktop)");
+  await shoot(a.page, "deleted-en-light-desktop");
+  await a.page.getByTestId("comment-close").click();
+  await a.page.getByTestId("comments-button").click();
+  ok("a link's label takes a comment, and a half-written answer outlives a session that ends and a comment that is deleted");
+
+  // 3. The marker opens the thread; a double-click offers both ways to change a word; the keys comment on the whole page.
+  await a.marker.first().click();
+  await shown(a.thread, "the marker didn't open the thread");
+  await until("the thread didn't take the focus", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="comment-popover"]') !== null));
+  await a.page.getByTestId("comment-close").click();
+  await gone(a.popover, "Close left the thread open");
+  await a.site.locator("h1").first().dblclick();
+  await shown(a.page.getByTestId("edit-here"), "a double-click offered no Edit this");
+  await shown(a.page.getByTestId("edit-here-comment"), "a double-click offered no Comment beside Edit this");
+  await shoot(a.page, "double-click-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  // Nothing selected any more: the keys are then about the whole page.
+  await words.click({ position: { x: line.width - 4, y: line.height / 2 } });
+  await until("a press beside the words left them selected", () => a.page.getByTestId("comment-here").count().then((n) => n === 0));
+  await a.page.getByTestId("comments-button").focus();
+  await a.page.keyboard.press("Control+Alt+KeyM");
+  await shown(a.page.getByTestId("comment-composer"), "the keys started no comment");
+  await a.page.keyboard.type("Add a photo of the pot.");
+  await a.page.getByTestId("comment-send").click();
+  await until("the comment on the whole page wasn't written", async () => (await listed()).some((c) => c.anchor.path === null));
+  await a.page.getByTestId("comment-close").click();
+  ok("the marker, a double-click and the keys each lead to a comment");
+
+  // 4. Fixed in a changeset by the API: the page and the list say so without a reload.
+  const changeset = (await asDev("POST", "changesets", { title: "Comment fixes" })).id;
+  await asDev("PATCH", `entries/${article}`, { locale: "en", changeset, set: { body: md("Chop the onions and let them soften in butter.\n\nServe it with sourdough and butter.") } });
+  await asDev("POST", `comments/${comment.id}/fixed`, { changeset, reply: "Named the bread." });
+  await shown(a.site.locator("#aronia-comments .marker.fixed"), "the page never showed that the comment is fixed");
+  await a.page.getByTestId("comments-button").click();
+  await shown(row(comment.id).getByText("Fixed in Comment fixes"), "the list doesn't say which request the comment is fixed in");
+  if (await row(comment.id).getByRole("checkbox").isChecked()) fail("a comment already fixed is ticked for an agent");
+  await row(comment.id).getByRole("button").click();
+  await shown(a.page.getByTestId("comment-fixed"), "the thread doesn't say that the comment is fixed");
+  await check(a.page, a.errors, "the Comments tab and a fixed comment (en, light, desktop)");
+  await shoot(a.page, "fixed-en-light-desktop");
+  await a.page.getByTestId("comment-close").click();
+  ok("marked fixed in a changeset by the API, the comment says so on the page, in the list and in its thread");
+
+  // 5. Published: resolved, and off the page and the list.
+  await asDev("POST", `changesets/${changeset}/publish`, {});
+  const [after] = await listed("&state=all").then((all) => all.filter((c) => c.id === comment.id));
+  if (after?.state !== "resolved") fail(`after publishing the comment is ${after?.state}, not resolved`);
+  await gone(row(comment.id), "the list still has the comment that publishing resolved");
+  await gone(a.site.locator("#aronia-comments .marker.fixed"), "the page still marks the comment that publishing resolved");
+  await shoot(a.page, "resolved-en-light-desktop");
+  await a.context.close();
+  ok("publishing the changeset resolved the comment, and it left the page and the list");
+
+  // 6. On a phone, in Norwegian and dark: the list, then the thread as a sheet over the bar.
+  await asDev("POST", "comments", { entry: article, locale: "en", path: "summary", quote: "An hour on the stove", body: "Is it an hour with a lid on?" });
+  const p = await start({ viewport: { width: 390, height: 844 }, touch: true, lang: "nb", theme: "dark" });
+  await p.page.getByTestId("panel-toggle").tap();
+  await p.page.getByTestId("panel-tab-comments").tap();
+  const phoneRow = p.page.getByTestId("comment-row").filter({ hasText: "with a lid on" });
+  await shown(phoneRow, "the phone's list doesn't have the comment");
+  await check(p.page, p.errors, "the Comments tab (nb, dark, phone)");
+  await shoot(p.page, "list-nb-dark-phone");
+  await phoneRow.getByRole("button").tap();
+  await shown(p.thread, "the row didn't open the thread on a phone");
+  const sheet = (await p.popover.boundingBox()) ?? fail("the thread isn't shown on a phone");
+  if (sheet.x !== 0 || Math.round(sheet.width) !== 390) fail(`on a phone the thread is ${JSON.stringify(sheet)}, not a sheet across it`);
+  for (const button of await p.popover.getByRole("button").all()) {
+    const box = await button.boundingBox();
+    if (box && (box.width < 43.5 || box.height < 43.5)) fail(`on a phone "${(await button.getAttribute("aria-label")) ?? (await button.innerText())}" is ${box.width} by ${box.height} px`);
+  }
+  await check(p.page, p.errors, "a comment's thread (nb, dark, phone)");
+  await shoot(p.page, "thread-nb-dark-phone");
+  await p.page.getByTestId("comment-resolve").tap();
+  await until("resolving on the phone didn't reach the host", async () => !(await listed()).some((c) => c.body.includes("with a lid on")));
+  await p.context.close();
+  ok("on a phone the list opens the thread as a sheet, and a person resolves it there");
   return written;
 }
 

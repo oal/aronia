@@ -484,7 +484,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 
 ### Navigation
 - **The panel's tabs** (`.panel-tabs`): one control on `--surface-3`, the chosen tab raised on `--raised`; the drawer's `TabBar`
-  with the same keys.
+  with the same keys. Where the words don't fit, the open tab has its name and the others an icon, a tooltip and a corner count.
 - **The assistant's mark** (`.waits-mark`): on its tab, and on the panel's button while the panel is closed. 18 px round and amber
   with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
@@ -500,32 +500,23 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
   visible. Modals over `--overlay`.
-- **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
-  over a hairline.
+- **A long dialog** (`.dialog-long`): its list scrolls over a fixed foot.
 - **Extension** (`extensions/shared`): `Dialog` body scrolls; a 480 px `Drawer`
   keeps head and foot, draws its `Toast` too, and the page's live region stays.
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
   lists under it have a 600 heading. A row that stops the publish stays ticked, and its notice says to untick it. An entry that needs another one says which, linked, with a
-  small **Tick both**, as wide as its words, where ticking that one would do. What stopped a step is at the top. The primary button is last and counts what is
-  ticked; on a phone the buttons widen to fill their lines. Schedule and Ask for approval replace the list, with Back in
-  Cancel's place.
+  small **Tick both** where ticking that one would do. The primary button is last and counts what is
+  ticked. Schedule and Ask for approval replace the list, with Back in Cancel's place.
 - **A date to schedule for** (`.schedule-date`) has its weekday in `--text-2` beside it.
 - **A page is never wider than the window.** A grid that holds a person's content gives its columns `minmax(0, 1fr)`, and code in
   a change wraps: a phone widens the whole page to the widest line, and a dialog then opens in the middle of that, out of sight.
-- **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
-  it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
-  Copy button that turns to Copied with a check; a status line under it says so, or that the clipboard refused. Then until
-  when it works, and a warning that whoever opens it signs in as the person. Done is the only action.
-- **A secret shown once** (`SecretDialog`, a new webhook's signing secret): `HandedLink`'s field, Copy and status line,
-  with one action, "I have copied it".
-- **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a
-  destructive one (a job that removes data, Skip, Forget) is an alert dialog with a danger action. Wide (`.modal-wide`)
-  for the webhook form and a job with input. A JSON editor is the plain textarea in `--font-mono`, its refusal under it
-  as any field's.
-- **The event picker** (`.event-picker`): one fieldset; each group (`.event-group`, a hairline box) titled in `--text-2`
-  600, its prefix's `*` pattern first, then the types in a grid of columns at least 16 rem, each with its name after it.
+- **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once, in place of the form that made it. The URL in a read-only `.input` (mono; focusing selects it) beside Copy, whose status line says if the clipboard refused. Then until
+  when it works, and that whoever opens it signs in as the person.
+- **A secret shown once** (`SecretDialog`): `HandedLink`'s field, and "I have copied it".
+- **The System section's dialogs** (`SystemDialog`): a destructive one is an alert dialog with a danger action; wide (`.modal-wide`) with a form. A JSON editor is a textarea in `--font-mono`.
+- **The event picker** (`.event-picker`): a hairline box for each group (`.event-group`), its `*` pattern first, then the types in columns at least 16 rem wide.
 - **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
   under a field label, each with its consequence as the description.
 
@@ -541,6 +532,12 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   Don't.
 - **The box** (`.assistant-compose`): a textarea in a bordered box that takes the focus ring, the keys and the budget
   left under it in `--text-3`, Send or Stop at its end.
+
+### Comments
+- **The thread** (`.comment-popover`): the field popover's surface, 368 px, 10 px under the words, over them where there is no
+  room; up to 820 px wide a sheet over the bar. Not modal. A reply starts as one line.
+- **On the page** (drawn by the overlay): words on 12 % `--accent-solid` with a 2 px line, 32 % when chosen; `--cs` once fixed in a changeset.
+- **The tab** (`.comments-tab`): rows by page under a small heading, the chosen one on `--accent-soft`; what goes to an agent is at its foot, which stays in sight.
 
 ### Pointing for the assistant
 - **Pointing** (`.assistant-pointing`): a dashed `--accent` line on `--accent-soft` with the `point` icon, the hint and

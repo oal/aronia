@@ -123,6 +123,7 @@ function PickerFrame({ types, model, changeset, place, title, readOnly = false, 
           setOver(true);
           requestAnimationFrame(() => document.getElementById(target ?? "")?.focus());
         },
+        close: () => latest.current.close(),
         picked: () => {
           if (latest.current.covers) latest.current.close();
         },

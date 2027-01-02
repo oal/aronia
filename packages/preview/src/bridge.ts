@@ -23,10 +23,13 @@
 // while a person only looks around: the page answers a click as the site does, and nothing is outlined under the pointer.
 // With `offer` in it, a double-click on a field's text also says which field it is (`aronia:offer`), so the admin can offer
 // to edit it, and a scroll, another press or Escape says that the offer goes. The page's own answer to it stays.
+// `aronia:comments` from the admin marks what is commented on while the person browses (`comments.ts`).
 
 import { placeAt } from "./caret.js";
 import { getCommand, parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
+import { PageComments } from "./comments.js";
+import { LAYER_WIDTH, placingOn } from "./layer.js";
 import { InPlaceEdit, findEditTarget, offers, type EditTarget } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress } from "./patch.js";
 import type { PreviewSession } from "./server.js";
@@ -46,6 +49,7 @@ import {
   PREVIEW_PROTOCOL_VERSION,
   STATIC_FEATURES,
   readBrowse,
+  readComments,
   readFields,
   readHighlight,
   readOpened,
@@ -53,10 +57,13 @@ import {
   readPatch,
   readPoint,
   readScrollTo,
+  type ChosenMessage,
+  type CommentsMessage,
   type EditMessage,
   type FieldsMessage,
   type FocusMessage,
   type HighlightMessage,
+  type MarksMessage,
   type OfferMessage,
   type OutlineBlock,
   type OutlineMessage,
@@ -67,6 +74,7 @@ import {
   type ScrollAnchor,
   type ScrollMessage,
   type ScrollToMessage,
+  type SelectionMessage,
 } from "./protocol.js";
 
 export interface BridgeOptions {
@@ -359,7 +367,7 @@ html[data-aronia-overlay][data-aronia-link-hover] [data-aronia]:not(.aronia-high
 html[data-aronia-overlay][data-aronia-taps] [data-aronia]:not(.aronia-highlight):not(:focus-visible):hover:not(:has([data-aronia]:hover)){outline-color:transparent}
 @media (prefers-reduced-motion:reduce){html[data-aronia-overlay] [data-aronia]{transition:none!important}}
 html[data-aronia-overlay] [data-aronia].aronia-highlight{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
-#aronia-regions{position:absolute;top:0;left:0;width:0;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
+#aronia-regions{position:absolute;top:0;left:0;width:${LAYER_WIDTH}px;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
 #aronia-regions>div{position:absolute;box-sizing:border-box;pointer-events:none;border-radius:1px;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px)}
 #aronia-regions>.aronia-mark-hover{opacity:0}
 html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity var(--aronia-region-fade-out,.25s) ease-out}
@@ -367,6 +375,7 @@ html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity 
 html[data-aronia-taps] #aronia-regions>.aronia-mark-hover{opacity:0}
 #aronia-regions>.aronia-mark-highlight{outline-width:calc(var(--aronia-region-width,2px) + 1px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
 html[data-aronia-overlay][data-aronia-mark-hover],html[data-aronia-overlay][data-aronia-mark-hover] *{cursor:pointer}
+html[data-aronia-overlay][data-aronia-comment-over],html[data-aronia-overlay][data-aronia-comment-over] *{cursor:pointer}
 html[data-aronia-overlay][data-aronia-pointing],html[data-aronia-overlay][data-aronia-pointing] *{cursor:crosshair!important}
 html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-aronia-editing] *{cursor:text}
 [data-aronia-editing]{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb)!important;outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
@@ -507,10 +516,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const top = Math.min(...rects.map((r) => r.top));
     const right = Math.max(...rects.map((r) => r.right));
     const bottom = Math.max(...rects.map((r) => r.bottom));
-    box.style.left = `${left + win.scrollX}px`;
-    box.style.top = `${top + win.scrollY}px`;
-    box.style.width = `${right - left}px`;
-    box.style.height = `${bottom - top}px`;
+    const onLayer = placingOn(layer, win);
+    box.style.left = onLayer.left(left);
+    box.style.top = onLayer.top(top);
+    box.style.width = onLayer.size(right - left);
+    box.style.height = onLayer.size(bottom - top);
   };
   let hovered: MarkRegion | null = null;
   // The link under the pointer that a plain click follows and that holds a field (its hint shows), and the last
@@ -527,11 +537,12 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       const last = rects[rects.length - 1] ?? hoveredLink!.getBoundingClientRect();
       linkHint.textContent = hoveredLink === tapped ? (fields?.messages?.followHint ?? "Tap again to follow the link") : (fields?.messages?.linkHint ?? "Alt-click to open its field");
       // Beside the link's last line, so it covers no text of the lines around it; below it where the line has no room.
-      const width = linkHint.offsetWidth;
+      const { width, height } = linkHint.getBoundingClientRect();
       const room = root.clientWidth - 4;
       const beside = last.right + 8 + width <= room;
-      linkHint.style.left = `${(beside ? last.right + 8 : Math.max(4, Math.min(last.left, room - width))) + win.scrollX}px`;
-      linkHint.style.top = `${(beside ? last.top + (last.height - linkHint.offsetHeight) / 2 : last.bottom + 4) + win.scrollY}px`;
+      const onLayer = placingOn(layer, win);
+      linkHint.style.left = onLayer.left(beside ? last.right + 8 : Math.max(4, Math.min(last.left, room - width)));
+      linkHint.style.top = onLayer.top(beside ? last.top + (last.height - height) / 2 : last.bottom + 4);
     }
     linkHint.toggleAttribute("data-on", on);
   };
@@ -560,6 +571,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   };
   const onPointerMove = (event: MouseEvent) => {
     altHeld = event.altKey;
+    comments?.move(event);
     updateHover(event, event.altKey);
   };
   /** The page rendered anew under a resting pointer: what it is over is looked up again (the old link may be gone). */
@@ -671,8 +683,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       event.stopPropagation();
       return;
     }
-    // Browsing: the page is the person's, as on the site.
-    if (linked && quiet()) return;
+    // Browsing: the page is the person's, as on the site. A click on words with a comment opens its thread too.
+    if (linked && quiet()) {
+      if (!dragged) comments?.click(event);
+      return;
+    }
     // A link is followed, in the pane as on the site (M17-C3); Alt-click reaches the field it holds instead. On a phone
     // there is no Alt: a tap selects a field of the page's own entry, and another tap follows the link.
     const link = linked ? linkAt(event.target) : null;
@@ -1065,6 +1080,31 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const longest = Math.max(0, ...around.map((r) => r.path.length));
     return around.filter((r) => r.path.length === longest);
   };
+  // Comments on the page (docs/spec/15-comments.md): made when the admin first has any to mark, or asks what is selected.
+  let comments: PageComments | null = null;
+  const post = (message: SelectionMessage | ChosenMessage | MarksMessage) => win.parent.postMessage(message, adminOrigin!);
+  const showComments = (message: CommentsMessage) => {
+    comments ??= new PageComments({
+      doc,
+      ignored,
+      regions: (entry, path) =>
+        regionsFor(entry, path).map(({ region }) =>
+          isMark(region) ? { element: region.element, locale: region.ref.locale } : { element: region, locale: parseEditableRef(region.getAttribute("data-aronia"))?.locale ?? "" },
+        ),
+      entries: function* () {
+        for (const element of doc.querySelectorAll("[data-aronia]")) {
+          const ref = ignored(element) ? null : parseEditableRef(element.getAttribute("data-aronia"));
+          if (ref !== null) yield ref.entry;
+        }
+        for (const mark of marks.all()) yield mark.ref.entry;
+      },
+      quiet,
+      select: (selection, write) => post({ type: "aronia:selection", version: PREVIEW_PROTOCOL_VERSION, selection, ...(write ? { write: true } : {}) }),
+      chosen: (id, marker) => post({ type: "aronia:chosen", version: PREVIEW_PROTOCOL_VERSION, id, ...(marker ? { marker: true } : {}) }),
+      marks: (said) => post({ type: "aronia:marks", version: PREVIEW_PROTOCOL_VERSION, ...said }),
+    });
+    comments.show(message);
+  };
   const apply = (scroll: boolean) => {
     for (const element of doc.querySelectorAll(".aronia-highlight")) element.classList.remove("aronia-highlight");
     lit = [];
@@ -1191,13 +1231,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
         continue;
       }
       if (label.style.display === "none") label.style.removeProperty("display");
-      const top = Math.min(...first.map((x) => x.top)) + win.scrollY;
-      const right = Math.max(...first.map((x) => x.right)) + win.scrollX;
-      const left = Math.min(...first.map((x) => x.left)) + win.scrollX;
-      const above = top - label.offsetHeight - 6;
-      label.toggleAttribute("data-inside", above < 0);
-      label.style.left = `${Math.max(left, right - label.offsetWidth)}px`;
-      label.style.top = `${above < 0 ? top + 4 : above}px`;
+      const top = Math.min(...first.map((x) => x.top));
+      const right = Math.max(...first.map((x) => x.right));
+      const left = Math.min(...first.map((x) => x.left));
+      const size = label.getBoundingClientRect();
+      const above = top - size.height - 6;
+      const inside = above + win.scrollY < 0;
+      const onLayer = placingOn(layer, win);
+      label.toggleAttribute("data-inside", inside);
+      label.style.left = onLayer.left(Math.max(left, right - size.width));
+      label.style.top = onLayer.top(inside ? top + 4 : above);
     }
   };
   /** Block-level elements whose text a changed block or table row can name, inside a field's region (one scan of it). */
@@ -1434,6 +1477,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     typeof win.ResizeObserver === "function"
       ? new win.ResizeObserver(() => {
           checkOffer();
+          comments?.resized();
           if (settling === null) return;
           if (Date.now() > settling.until) settling = null;
           else scrollToPosition(settling.target);
@@ -1467,6 +1511,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       drawBrowsing();
       return;
     }
+    const commented = readComments(event.data);
+    if (commented) return showComments(commented);
     const received = readFields(event.data, PREVIEW_PROTOCOL_VERSION);
     if (received) {
       fields = received;
@@ -1527,6 +1573,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       refreshHover();
       drawHover();
       postRegion();
+      comments?.changed();
     });
   };
   const observer =
@@ -1556,6 +1603,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const onScroll = (event?: Event) => {
     postRegion();
     dropOffer();
+    comments?.moved();
     // The page's own scrolling (not an element's inside it) is what the other frame follows.
     const target = event?.target as Node | null | undefined;
     const inner = target != null && target.nodeType === 1 && target !== root && target !== doc.body;
@@ -1588,6 +1636,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (posted !== null) cancelEdit();
     opened = meant = tapped = null;
     offered = false;
+    comments?.left();
     posted = path;
     const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features: [...PREVIEW_FEATURES] };
     win.parent.postMessage(ready, adminOrigin);
@@ -1648,6 +1697,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     }
     win.removeEventListener("popstate", later);
     editing?.end("cancel");
+    comments?.dispose();
     for (const type of PRESSES) win.removeEventListener(type, onPressWhilePointing, true);
     doc.removeEventListener("mousedown", onPressed, true);
     doc.removeEventListener("pointerdown", dropOffer, true);

@@ -8,6 +8,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { commentOf, commentOperations, commentsHost, replyOf, type FakeComment } from "../testing/commentsHost.js";
 import { leaseAnswer, leaseOf, presentAt, withOthers } from "../testing/live.js";
 import { accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
 import { claude, claudeNb, ids, ingrid, manifest, nora, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
@@ -198,6 +199,12 @@ const journalConnections = (): Json[] => [
     lastUsedAt: null,
   },
 ];
+/** A field's words, without markup. */
+const wordsIn = (value: Json | undefined): string => {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(wordsIn).join("");
+  return value !== null && typeof value === "object" ? wordsIn(value["text"]) + wordsIn(value["content"]) : "";
+};
 const copy = (fields: Fields): Fields => JSON.parse(JSON.stringify(fields)) as Fields;
 const ok = (body: unknown, headers?: { [name: string]: string }): Answer => ({ status: 200, body: body as Json, ...(headers ? { headers } : {}) });
 const created = (body: unknown): Answer => ({ status: 201, body: body as Json });
@@ -589,6 +596,7 @@ export function demoHost({ others = false }: { others?: boolean } = {}): { handl
     "handlers.skip",
     "handlers.forget",
     ...statisticsOperations,
+    ...commentOperations,
   ];
 
   const settingsState: SettingsState = { language: null };
@@ -666,6 +674,34 @@ export function demoHost({ others = false }: { others?: boolean } = {}): { handl
     "handlers.manage",
   ];
 
+  const articleAt: FakeComment["entry"] = { id: ids.article, type: "article", site: SITE, title: "A weekend in Bergen", address: "/journal/a-weekend-in-bergen", changeset: null };
+  const comments = commentsHost(
+    [
+      commentOf(1, articleAt, "A bit flat. Can it mention the mountains?", nora, ago(60 * 24 * 5), { anchor: { locale: "en", path: "summary", quote: "Three days in Bergen, in any weather." } }),
+      commentOf(2, articleAt, "The summer schedule is out, and the first ships dock at nine. Say that instead.", ingrid, ago(60 * 24 * 2), {
+        anchor: { locale: "en", path: "body", quote: "before the cruise ships", before: "Start at Bryggen early, ", after: ", and follow the wharf" },
+      }),
+      commentOf(3, articleAt, "The café is closed until June. Can we suggest the restaurant instead?", nora, ago(60 * 26), {
+        anchor: { locale: "en", path: "body", quote: "the café at the top is warm", before: "on a wet one, ", after: "." },
+        replies: [replyOf(1, "Yes, the restaurant is open all year.", ingrid, ago(60 * 3))],
+      }),
+      commentOf(4, articleAt, "People ask what to pack. Say it here.", ingrid, ago(60 * 20), {
+        anchor: { locale: "en", path: "body", quote: "Pack a rain jacket", before: "", after: " whatever the forecast" },
+        fixedIn: { changeset: ids.springIssue, title: "Spring issue", state: "open", owner: ingrid, by: claude, agent: true, at: ago(42) },
+        replies: [replyOf(2, "Added a paragraph about the weather and what to bring.", claude, ago(42), true)],
+      }),
+      commentOf(5, { id: ids.ingrid, type: "author", site: null, title: "Ingrid Berg", address: null, changeset: null }, "Mention the walking guides she wrote.", nora, ago(60 * 24 * 4), {
+        replies: [replyOf(3, "None of the guides are on the site yet. Which ones do you mean?", claude, ago(40), true)],
+      }),
+    ],
+    {
+      me: ingrid,
+      manages: true,
+      entryOf: (id) => (id === ids.article ? articleAt : { id, type: "image", site: null, title: String(extra.rows(SHARED).find((row) => row["id"] === id)?.["title"] ?? ""), address: null, changeset: null }),
+      changed: ({ anchor }, changeset) => anchor.quote !== null && !wordsIn(fieldsIn(layerOf(changeset), anchor.locale ?? "en")?.[anchor.path ?? ""]).includes(anchor.quote),
+    },
+  );
+
   const stateOf = (name: string, layer: Layer, locale: string): Fields | null => {
     if (name === "published") return published[locale] ?? null;
     if (name === "draft") return fieldsIn(layer, locale);
@@ -724,7 +760,7 @@ export function demoHost({ others = false }: { others?: boolean } = {}): { handl
     }
 
     // The other admin sections, each its own in-memory host.
-    const section = people(call) ?? settings(call) ?? system(call) ?? statistics(call);
+    const section = comments.handler(call) ?? people(call) ?? settings(call) ?? system(call) ?? statistics(call);
     if (section !== undefined) return section;
 
     // Entries (entries.find and entries.search: the types asked for, the site's entries and the shared ones, in the layer)
@@ -956,7 +992,10 @@ export function demoHost({ others = false }: { others?: boolean } = {}): { handl
       return ok(action === "schedule" ? { changeset: view, warnings: [] } : view, confirmed("ct_schedule"));
     }
     if (action === "abandon") {
-      if (!dryRun) cs.state = "abandoned";
+      if (!dryRun) {
+        cs.state = "abandoned";
+        comments.settle(cs.id, false);
+      }
       return ok({ ...changesetView(cs), state: "abandoned" }, confirmed("ct_abandon"));
     }
     if (action === "request-review") {
@@ -985,6 +1024,7 @@ export function demoHost({ others = false }: { others?: boolean } = {}): { handl
       const plan = publishPlan(cs, false);
       publishLayer(cs.id, partsIn(cs.id));
       extra.publishIn(cs.id);
+      comments.settle(cs.id, true);
       cs.state = "published";
       cs.publishedAt = now();
       return ok({ ...plan, changeset: changesetView(cs) });
