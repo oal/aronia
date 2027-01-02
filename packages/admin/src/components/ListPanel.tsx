@@ -200,6 +200,10 @@ export function PanelSearch({ label, value, onChange, testId, children }: { labe
   const { panel } = useContext(ShellContext);
   const [text, setText] = useState(value);
   const sent = useRef(value);
+  const latest = useRef(onChange);
+  useEffect(() => {
+    latest.current = onChange;
+  });
   // Changed otherwise (Back, a link, Clear filters): that is what the box shows.
   useEffect(() => {
     if (value === sent.current) return;
@@ -209,13 +213,14 @@ export function PanelSearch({ label, value, onChange, testId, children }: { labe
   const send = () => {
     if (text.trim() === sent.current.trim()) return;
     sent.current = text.trim();
-    onChange(text.trim());
+    latest.current(text.trim());
   };
+  // A new redraw of the list doesn't put the pause off: only new text does.
   useEffect(() => {
     if (text.trim() === sent.current.trim()) return;
     const timer = setTimeout(send, 250);
     return () => clearTimeout(timer);
-  });
+  }, [text]);
   return (
     <div className="field panel-search">
       <label className="field-label" htmlFor={SEARCH}>

@@ -1,7 +1,7 @@
 // An extension's list page (docs/spec/13-admin.md#extensions): DocumentPage with its filters in the panel, its own
 // search, the count, Clear filters, and one list at a time.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminExtension, EditorProps, SectionProps } from "@aronia-cms/admin-extensions";
 import type { AdminExtensionConfig } from "../src/config.js";
@@ -122,6 +122,29 @@ function SecondList() {
   );
 }
 
+function RedrawingList({ search }: { search: Readonly<Record<string, string>> }) {
+  const go = useSectionNavigate();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), 100);
+    return () => clearInterval(timer);
+  }, []);
+  const q = search["q"] ?? "";
+  return (
+    <ListPage
+      title="Branches"
+      filters={{
+        active: q === "" ? 0 : 1,
+        onClear: () => go([], {}, { replace: true }),
+        count: { shown: 1 },
+        search: { label: "Search", value: q, onChange: (next) => go([], next === "" ? {} : { q: next }, { replace: true }), testId: "branch-search" },
+      }}
+    >
+      <p>Rows</p>
+    </ListPage>
+  );
+}
+
 function BrokenList() {
   return (
     <ListPage
@@ -165,6 +188,7 @@ function branchesModule(): AdminExtension {
           );
         }
         if (path[0] === "broken") return <BrokenList />;
+        if (path[0] === "redraw") return <RedrawingList search={search} />;
         if (path[0] === "two") return <TwoLists />;
         return <BranchesList search={search} />;
       },
@@ -285,6 +309,13 @@ describe("an extension's list page", () => {
     const back = await waitFor(() => screen.getByTestId<HTMLInputElement>("branch-search"));
     await waitFor(() => expect(back.value).toBe("north"));
     expect((within(screen.getByTestId("list-panel")).getByRole("radio", { name: /Open/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("sends the search after a pause even while the page redraws every 100 ms", async () => {
+    const { router } = open("/admin/branches/redraw");
+    const searchbox = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search" });
+    fireEvent.change(searchbox, { target: { value: "central" } });
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: "central" }), { timeout: 1_000 });
   });
 
   it("goes from one list to another with the second list's filters, after the first went back to the site's pages", async () => {
