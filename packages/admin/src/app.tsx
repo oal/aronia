@@ -5,6 +5,7 @@ import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/author
 import type { PreviewChecker, PreviewResolver, Uploader } from "./api.js";
 import type { AssistantClient } from "./assistant/wire.js";
 import { AssistantProvider } from "./assistant/AssistantProvider.js";
+import { useCountChanges } from "./components/refresh.js";
 import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
@@ -485,6 +486,7 @@ export function useWorkingIn(): WorkingIn {
 
 /** Everything the pages share below the query client: the UI language, the chosen site, live updates, where edits go and the assistant. */
 export function AppRoot({ children }: { children: ReactNode }) {
+  useCountChanges();
   const lang = useUiLanguage();
   const { api } = useApp();
   const queries = useQueryClient();

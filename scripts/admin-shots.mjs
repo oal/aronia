@@ -10776,6 +10776,31 @@ export default defineExtension({ section: { component: UnsavedDrawer } });
   }
   ok("at 320 px the panel's foot is one line in German and French without an extension, and wraps with its fifth link");
 
+  // 12. The change count in an open section rises when an entry is published through the Authoring API, proving the
+  // real import map serves useChangeCount.
+  const countScript = `
+import { createElement as h } from "react";
+import { defineExtension, useChangeCount } from "@aronia-cms/admin-extensions";
+function Changes() {
+  const count = useChangeCount();
+  return h("div", null,
+    h("h1", null, "Changes"),
+    h("output", { "data-testid": "change-count" }, String(count)),
+  );
+}
+export default defineExtension({ section: { component: Changes } });
+`;
+  const count = await open({ storageState });
+  await count.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: countScript }));
+  await count.page.goto(`${host}/admin/opening-hours`);
+  await count.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Changes" }).waitFor({ timeout: 15_000 });
+  const changeCount = count.page.getByTestId("change-count");
+  const before = Number(await changeCount.textContent());
+  await asDev("POST", `entries/${entry}/publish`, { locales: ["en"] });
+  await until(`the change count stayed at ${before} after an entry was published`, async () => Number(await changeCount.textContent()) > before, 50);
+  await count.context.close();
+  ok("publishing an entry raises the change count in an open section");
+
   return written;
 }
 

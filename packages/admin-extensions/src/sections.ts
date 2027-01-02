@@ -96,8 +96,44 @@ export type SectionLinkProps = SectionTarget &
     "data-testid"?: string | undefined;
   };
 
-/** Goes to a path and search inside the extension's own section. */
-export type SectionNavigate = (path: readonly string[], search?: Readonly<Record<string, string>>) => void;
+/** A site the person reads, named as the site switcher names it. */
+export interface SiteOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+/** The site switcher's choice in this tab. */
+export interface ChosenSite {
+  /** False until the sites and the choice are known: read nothing until then. */
+  readonly ready: boolean;
+  /**
+   * The one site to work in. Null under All sites, while not ready, when the chosen site isn't one the person reads, and
+   * when there is no site. When this is null and `sites` is not empty, let the person choose one.
+   */
+  readonly site: string | null;
+  /** All sites is chosen: let the person choose one, or show all. */
+  readonly allSites: boolean;
+  /** The sites the person reads, in the host's order. Empty while not ready. */
+  readonly sites: readonly SiteOption[];
+  /** Chooses a site for the whole admin in this tab. Call it from something the person did, never from an effect. */
+  readonly choose: (site: string) => void;
+}
+
+/** Where the person's edits go in this tab: the shared draft, or a changeset. */
+export interface WorkingIn {
+  /** The changeset the tab works in, or null for the shared draft. For reading and for `EntryLink`, not for writing. */
+  readonly changeset: string | null;
+  /** The layer a write on this entry (null: a new one) would go to, by what was read last. For words, before the write. */
+  readonly layerShown: (entry: string | null) => string | null;
+  /**
+   * The layer a write on this entry (null: a new one) goes to: a changeset's id, or null for the shared draft. Ask right
+   * before each write. Rejects when the changeset can't be read: then write nothing and show the problem.
+   */
+  readonly layerFor: (entry: string | null) => Promise<string | null>;
+}
+
+/** `replace`: takes the place of the current address in the browser's history. */
+export type SectionNavigate = (path: readonly string[], search?: Readonly<Record<string, string>>, options?: { replace?: boolean | undefined }) => void;
 
 /** A link to an entry's page in the admin. */
 export type EntryLinkProps = ButtonLikeLinkProps &

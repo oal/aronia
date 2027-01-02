@@ -34,11 +34,15 @@ import {
   useActorName,
   useAdminLanguage,
   useAuthoring,
+  useChangeCount,
+  useChosenSite,
   useFormats,
   useLeaveQuestion,
   useMe,
   useMessages,
+  useRefreshAdmin,
   useSectionNavigate,
+  useWorkingIn,
 } from "../src/index.js";
 
 const outside = /@aronia-cms\/admin-extensions can only be used inside the Aronia admin/;
@@ -76,6 +80,10 @@ describe("the public package outside the admin", () => {
     expect(() => NotFound()).toThrow(outside);
     expect(() => SectionLink({ path: ["a"], children: "A" })).toThrow(outside);
     expect(() => useSectionNavigate()).toThrow(outside);
+    expect(() => useChosenSite()).toThrow(outside);
+    expect(() => useWorkingIn()).toThrow(outside);
+    expect(() => useChangeCount()).toThrow(outside);
+    expect(() => useRefreshAdmin()).toThrow(outside);
     expect(() => EntryLink({ id: "e-1", children: "E" })).toThrow(outside);
     expect(() => useLeaveQuestion(true, { title: "Leave?", text: "Unsaved", stay: "Stay", leave: "Leave" })).toThrow(outside);
     expect(() => useMe()).toThrow(outside);

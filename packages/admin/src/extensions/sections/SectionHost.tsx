@@ -172,7 +172,7 @@ function SectionHost({
   const [thrownAt, setThrownAt] = useState<string | null>(null);
   const [notLoaded, setNotLoaded] = useState(false);
   const [leaveRequest, setLeaveRequest] = useState<LeaveRequest | null>(null);
-  const [target, setTarget] = useState<{ splat: string; search: Record<string, unknown> } | null>(null);
+  const [target, setTarget] = useState<{ splat: string; search: Record<string, unknown>; replace: boolean } | null>(null);
   const navigate = useNavigate();
   const lastLeave = useRef<LeaveRequest | null>(null);
   if (leaveRequest !== null) lastLeave.current = leaveRequest;
@@ -193,14 +193,14 @@ function SectionHost({
     queueMicrotask(() => {
       if (!live) return;
       setTarget((current) => (current === target ? null : current));
-      void navigate({ to: "/$section/$", params: { section: config.name, _splat: target.splat }, search: target.search as never });
+      void navigate({ to: "/$section/$", params: { section: config.name, _splat: target.splat }, search: target.search as never, replace: target.replace });
     });
     return () => {
       live = false;
     };
   }, [navigate, config.name, target]);
-  const go = useCallback((path: Parameters<typeof sectionSplat>[0], search: Parameters<typeof searchFromText>[0]) => {
-    setTarget({ splat: sectionSplat(path), search: searchFromText(search) });
+  const go = useCallback((path: Parameters<typeof sectionSplat>[0], search: Parameters<typeof searchFromText>[0], options?: { replace?: boolean | undefined }) => {
+    setTarget({ splat: sectionSplat(path), search: searchFromText(search), replace: options?.replace ?? false });
   }, []);
 
   // The section's name until its page gives the document one of its own: before the page's effects, which then win.

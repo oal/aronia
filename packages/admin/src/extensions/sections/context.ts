@@ -1,10 +1,18 @@
-// Contexts the admin's section host gives the extension runtime: which section is shown (for SectionLink and
-// useSectionNavigate) and the question before leaving unsaved work (drawn by the host in the admin's own dialog).
-import { createContext } from "react";
+// Contexts the admin's section host gives the extension runtime: which section is shown (for SectionLink,
+// useSectionNavigate and the tab's choices) and the question before leaving unsaved work (drawn by the host in the
+// admin's own dialog).
+import { createContext, useContext } from "react";
 import type { LeaveQuestionTexts, SectionNavigate } from "@aronia-cms/admin-extensions";
 
 /** The name of the section whose page is shown, such as `opening-hours`. */
 export const SectionNameContext = createContext<string>("");
+
+/** The name of the section shown, or a throw outside a section. */
+export function useSectionName(caller: string): string {
+  const name = useContext(SectionNameContext);
+  if (name.length === 0) throw new Error(`${caller} can only be used inside an admin section.`);
+  return name;
+}
 
 /** The decoded path inside the section shown, or null outside its host. */
 export const SectionPathContext = createContext<readonly string[] | null>(null);
