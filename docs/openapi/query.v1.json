@@ -3064,6 +3064,8 @@
               "changesetNotPublished",
               "checkFailed",
               "client",
+              "comment",
+              "commentResolved",
               "component",
               "concurrentChange",
               "configuredInCode",
@@ -3178,6 +3180,7 @@
               "tokenRevoked",
               "tooComplex",
               "tooManyBytes",
+              "tooManyComments",
               "tooManyEmails",
               "tooManyRequests",
               "tooManyRuns",
@@ -3755,6 +3758,12 @@
           },
           {
             "code": "not_found",
+            "reason": "comment",
+            "description": "No comment (or reply of it) has the id, its entry is deleted, or the actor can't read the entry.",
+            "hint": "List an entry's comments with comments.list."
+          },
+          {
+            "code": "not_found",
             "reason": "delivery",
             "description": "There is no webhook delivery with the id (deliveries are kept 30 days).",
             "hint": "List a webhook's deliveries with webhooks.deliveries."
@@ -3950,6 +3959,18 @@
             "reason": "previewOutdated",
             "description": "The preview token reads a version overlay built for a model that is no longer applied.",
             "hint": "Make a new preview token with the same versions: it builds the overlay again for the applied model."
+          },
+          {
+            "code": "conflict",
+            "reason": "commentResolved",
+            "description": "The comment is resolved, so there is nothing left to mark as fixed.",
+            "hint": "A person opens it again with comments.reopen if it still holds."
+          },
+          {
+            "code": "conflict",
+            "reason": "tooManyComments",
+            "description": "The entry has as many open comments as one may have, or the comment as many replies.",
+            "hint": "Resolve or delete comments that are dealt with, or write a new comment instead of another reply."
           },
           {
             "code": "conflict",

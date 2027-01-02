@@ -2314,6 +2314,489 @@ export interface ClientsRotateSecretResult {
   secret: string | null;
 }
 
+export interface CommentsCreateInput {
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry: string;
+  locale?: string | null;
+  path?: string | null;
+  quote?: string | null;
+  before?: string | null;
+  after?: string | null;
+  changeset?: string | null;
+  body: string;
+}
+
+export interface CommentsCreateResult {
+  id: string;
+  entry: {
+    id: string;
+    type: string;
+    site: string | null;
+    title: string | null;
+    address: string | null;
+    changeset: string | null;
+  };
+  anchor: {
+    locale: string | null;
+    path: string | null;
+    quote: string | null;
+    before: string | null;
+    after: string | null;
+    withheld?: boolean | null;
+  };
+  body: string;
+  author: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  };
+  agent: boolean;
+  createdAt: string;
+  state: "open" | "resolved";
+  mayDelete: boolean;
+  textChanged?: boolean;
+  fixedIn?: {
+    changeset: string | null;
+    title: string | null;
+    state: string | null;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    by: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    at: string;
+  } | null;
+  resolvedBy?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  resolvedAt?: string | null;
+  replies?: ({
+    id: string;
+    body: string;
+    author: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    createdAt: string;
+    mayDelete: boolean;
+  })[];
+}
+
+export interface CommentsDeleteInput {
+  comment: string;
+  reply?: string | null;
+}
+
+export interface CommentsDeleteResult {
+  comment: string;
+  reply: string | null;
+}
+
+export interface CommentsListInput {
+  site?: string | null;
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry?: string | null;
+  ids?: string[] | null;
+  state?: "open" | "resolved" | "all" | null;
+  fixedIn?: string | null;
+  changeset?: string | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface CommentsListResult {
+  items: ({
+    id: string;
+    entry: {
+      id: string;
+      type: string;
+      site: string | null;
+      title: string | null;
+      address: string | null;
+      changeset: string | null;
+    };
+    anchor: {
+      locale: string | null;
+      path: string | null;
+      quote: string | null;
+      before: string | null;
+      after: string | null;
+      withheld?: boolean | null;
+    };
+    body: string;
+    author: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    createdAt: string;
+    state: "open" | "resolved";
+    mayDelete: boolean;
+    textChanged?: boolean;
+    fixedIn?: {
+      changeset: string | null;
+      title: string | null;
+      state: string | null;
+      owner: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        name: string | null;
+      } | null;
+      by: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        name: string | null;
+      };
+      agent: boolean;
+      at: string;
+    } | null;
+    resolvedBy?: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    resolvedAt?: string | null;
+    replies?: ({
+      id: string;
+      body: string;
+      author: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        name: string | null;
+      };
+      agent: boolean;
+      createdAt: string;
+      mayDelete: boolean;
+    })[];
+  })[];
+  total: number;
+  next: string | null;
+}
+
+export interface CommentsMarkFixedInput {
+  comment: string;
+  changeset: string;
+  reply?: string | null;
+}
+
+export interface CommentsMarkFixedResult {
+  id: string;
+  entry: {
+    id: string;
+    type: string;
+    site: string | null;
+    title: string | null;
+    address: string | null;
+    changeset: string | null;
+  };
+  anchor: {
+    locale: string | null;
+    path: string | null;
+    quote: string | null;
+    before: string | null;
+    after: string | null;
+    withheld?: boolean | null;
+  };
+  body: string;
+  author: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  };
+  agent: boolean;
+  createdAt: string;
+  state: "open" | "resolved";
+  mayDelete: boolean;
+  textChanged?: boolean;
+  fixedIn?: {
+    changeset: string | null;
+    title: string | null;
+    state: string | null;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    by: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    at: string;
+  } | null;
+  resolvedBy?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  resolvedAt?: string | null;
+  replies?: ({
+    id: string;
+    body: string;
+    author: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    createdAt: string;
+    mayDelete: boolean;
+  })[];
+}
+
+export interface CommentsReopenInput {
+  comment: string;
+}
+
+export interface CommentsReopenResult {
+  id: string;
+  entry: {
+    id: string;
+    type: string;
+    site: string | null;
+    title: string | null;
+    address: string | null;
+    changeset: string | null;
+  };
+  anchor: {
+    locale: string | null;
+    path: string | null;
+    quote: string | null;
+    before: string | null;
+    after: string | null;
+    withheld?: boolean | null;
+  };
+  body: string;
+  author: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  };
+  agent: boolean;
+  createdAt: string;
+  state: "open" | "resolved";
+  mayDelete: boolean;
+  textChanged?: boolean;
+  fixedIn?: {
+    changeset: string | null;
+    title: string | null;
+    state: string | null;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    by: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    at: string;
+  } | null;
+  resolvedBy?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  resolvedAt?: string | null;
+  replies?: ({
+    id: string;
+    body: string;
+    author: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    createdAt: string;
+    mayDelete: boolean;
+  })[];
+}
+
+export interface CommentsReplyInput {
+  comment: string;
+  body: string;
+}
+
+export interface CommentsReplyResult {
+  id: string;
+  entry: {
+    id: string;
+    type: string;
+    site: string | null;
+    title: string | null;
+    address: string | null;
+    changeset: string | null;
+  };
+  anchor: {
+    locale: string | null;
+    path: string | null;
+    quote: string | null;
+    before: string | null;
+    after: string | null;
+    withheld?: boolean | null;
+  };
+  body: string;
+  author: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  };
+  agent: boolean;
+  createdAt: string;
+  state: "open" | "resolved";
+  mayDelete: boolean;
+  textChanged?: boolean;
+  fixedIn?: {
+    changeset: string | null;
+    title: string | null;
+    state: string | null;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    by: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    at: string;
+  } | null;
+  resolvedBy?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  resolvedAt?: string | null;
+  replies?: ({
+    id: string;
+    body: string;
+    author: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    createdAt: string;
+    mayDelete: boolean;
+  })[];
+}
+
+export interface CommentsResolveInput {
+  comment: string;
+}
+
+export interface CommentsResolveResult {
+  id: string;
+  entry: {
+    id: string;
+    type: string;
+    site: string | null;
+    title: string | null;
+    address: string | null;
+    changeset: string | null;
+  };
+  anchor: {
+    locale: string | null;
+    path: string | null;
+    quote: string | null;
+    before: string | null;
+    after: string | null;
+    withheld?: boolean | null;
+  };
+  body: string;
+  author: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  };
+  agent: boolean;
+  createdAt: string;
+  state: "open" | "resolved";
+  mayDelete: boolean;
+  textChanged?: boolean;
+  fixedIn?: {
+    changeset: string | null;
+    title: string | null;
+    state: string | null;
+    owner: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    by: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    at: string;
+  } | null;
+  resolvedBy?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  resolvedAt?: string | null;
+  replies?: ({
+    id: string;
+    body: string;
+    author: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    };
+    agent: boolean;
+    createdAt: string;
+    mayDelete: boolean;
+  })[];
+}
+
 export interface ComponentsExtractInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
@@ -9721,6 +10204,20 @@ export interface AuthoringOperations {
   "clients.list": { input: ClientsListInput; result: ClientsListResult };
   /** Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have. An agent or the assistant may rotate only a client an agent registered. */
   "clients.rotateSecret": { input: ClientsRotateSecretInput; result: ClientsRotateSecretResult };
+  /** Comment on an entry, a language of it, a field by its path (components by key), or words in that field (quote, with a little of the text on each side). It changes nothing in the entry, and takes only the right to read the entry and to write content somewhere. */
+  "comments.create": { input: CommentsCreateInput; result: CommentsCreateResult };
+  /** Delete a comment with its replies, or one reply of it. Its writer may, and whoever holds users.manage. Nothing of the text is kept. */
+  "comments.delete": { input: CommentsDeleteInput; result: CommentsDeleteResult };
+  /** Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named. */
+  "comments.list": { input: CommentsListInput; result: CommentsListResult };
+  /** Mark an open comment as fixed in a changeset that takes edits, with an optional reply. Publishing the changeset resolves it, and abandoning the changeset takes the mark away. Another changeset replaces the one it had. The changeset's own content, approval and authors stay as they are. */
+  "comments.markFixed": { input: CommentsMarkFixedInput; result: CommentsMarkFixedResult };
+  /** Open a resolved comment again, or take away the mark that an open one is fixed in a changeset: a person's decision. */
+  "comments.reopen": { input: CommentsReopenInput; result: CommentsReopenResult };
+  /** Answer a comment, open or resolved. Its state stays as it is. */
+  "comments.reply": { input: CommentsReplyInput; result: CommentsReplyResult };
+  /** Resolve a comment: a person's decision that nothing more is to be done. A mark of the changeset it was fixed in goes. */
+  "comments.resolve": { input: CommentsResolveInput; result: CommentsResolveResult };
   /** Turn an embedded component into a shared component (an entry of its type, which must be standalone) and put a reference to it in its place, keeping its key. Written like an update: to the shared draft, a changeset, or an agent's changeset. */
   "components.extract": { input: ComponentsExtractInput; result: ComponentsExtractResult };
   /** Replace a shared component reference with an embedded copy of the shared component's fields, keeping the key. The shared entry stays as it is. */
@@ -10000,6 +10497,13 @@ export const AUTHORING_ROUTES = {
   "clients.delete": { method: "POST", path: "clients/{client}/delete", params: ["client"], status: 200, dryRun: true, file: false, stream: false },
   "clients.list": { method: "GET", path: "clients", params: [], status: 200, dryRun: false, file: false, stream: false },
   "clients.rotateSecret": { method: "POST", path: "clients/{client}/rotate-secret", params: ["client"], status: 200, dryRun: true, file: false, stream: false },
+  "comments.create": { method: "POST", path: "comments", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "comments.delete": { method: "POST", path: "comments/{comment}/delete", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
+  "comments.list": { method: "GET", path: "comments", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "comments.markFixed": { method: "POST", path: "comments/{comment}/fixed", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
+  "comments.reopen": { method: "POST", path: "comments/{comment}/reopen", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
+  "comments.reply": { method: "POST", path: "comments/{comment}/replies", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
+  "comments.resolve": { method: "POST", path: "comments/{comment}/resolve", params: ["comment"], status: 200, dryRun: true, file: false, stream: false },
   "components.extract": { method: "POST", path: "entries/{entry}/components/{key}/extract", params: ["entry", "key"], status: 200, dryRun: true, file: false, stream: false },
   "components.inline": { method: "POST", path: "entries/{entry}/components/{key}/inline", params: ["entry", "key"], status: 200, dryRun: true, file: false, stream: false },
   "connections.list": { method: "GET", path: "connections", params: [], status: 200, dryRun: false, file: false, stream: false },

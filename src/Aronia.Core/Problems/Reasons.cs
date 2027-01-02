@@ -238,6 +238,9 @@ public enum NotFoundReason
 
     /// <summary>There is no form submission with the id that the actor may read (issue 829).</summary>
     Submission,
+
+    /// <summary>There is no comment (or reply) with the id on an entry the actor can read.</summary>
+    Comment,
 }
 
 public enum ConflictReason
@@ -307,6 +310,12 @@ public enum ConflictReason
 
     /// <summary>A preview token's version overlay was built for a model that is no longer applied (M24-B): a new token builds it again.</summary>
     PreviewOutdated,
+
+    /// <summary>The comment is resolved, so it can't be marked as fixed in a changeset.</summary>
+    CommentResolved,
+
+    /// <summary>The entry has as many open comments as one may have, or the comment as many replies.</summary>
+    TooManyComments,
 }
 
 public enum NeedsConfirmationReason
