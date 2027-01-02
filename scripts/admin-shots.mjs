@@ -11830,7 +11830,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
       type: "article",
       site: "main",
       locale: "en",
-      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`) },
+      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", publishedOn: "2026-12-14", kind: "guide", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`) },
     })
   ).entry.id;
   await asDev("POST", `entries/${article}/publish`, {});
@@ -11888,6 +11888,9 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await shown(a.page.getByTestId("edit-here-comment"), "a double-click offered no Comment beside Edit this");
   await shoot(a.page, "double-click-en-light-desktop");
   await a.page.keyboard.press("Escape");
+  // Nothing selected any more: the keys are then about the whole page.
+  await words.click({ position: { x: line.width - 4, y: line.height / 2 } });
+  await until("a press beside the words left them selected", () => a.page.getByTestId("comment-here").count().then((n) => n === 0));
   await a.page.getByTestId("comments-button").focus();
   await a.page.keyboard.press("Control+Alt+KeyM");
   await shown(a.page.getByTestId("comment-composer"), "the keys started no comment");
