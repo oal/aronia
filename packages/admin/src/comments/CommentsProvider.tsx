@@ -1,17 +1,18 @@
 // What the frame's Comments tab, the bar's button and the thread over the page share (docs/spec/15-comments.md#in-the-admin): the
 // comments of the chosen site and of the page on the stage, which are ticked, the thread that is open and the list previous and
 // next go through, and the comment being written. It stands above the page, so a thread stays open from one entry to the next.
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../app.js";
+import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
 import { ShellContext, type Staged } from "../components/frame.js";
 import { Toast, type ToastMessage } from "../components/Toast.js";
 import type { CommentSelection } from "../editor/preview/link.js";
 import { entryInPath, type EditorMode } from "../editor/search.js";
 import { useI18n } from "../i18n/i18n.js";
-import { anchorOf, inPageOrder, mayBeFixed, onPage, PAGE, readMarks, startsTicked, writeMarks, type Comment, type Draft } from "./model.js";
+import { anchorOf, draftKey, mayBeFixed, onceEach, onPage, PAGE, readMarks, siteOrder, startsTicked, writeMarks, type Comment, type Draft } from "./model.js";
+import { keepTyped, readTyped } from "./typed.js";
 
 export type Scope = "site" | "page";
 
@@ -31,6 +32,8 @@ export interface CommentsApi {
   site: { comments: readonly Comment[]; total: number | null; isPending: boolean; error: unknown; more: (() => void) | null; isLoadingMore: boolean };
   /** The page's, in its order; empty without an entry on the stage. */
   page: readonly Comment[];
+  /** Every open comment the page can mark: on the entries it shows, as far as it has said which. */
+  markable: readonly Comment[];
   pageError: unknown;
   pagePending: boolean;
   staged: Staged | null;
@@ -45,10 +48,14 @@ export interface CommentsApi {
   /** The listed comments that go to an agent. */
   picked: readonly Comment[];
   chosen: string | null;
-  /** The chosen comment as it is now, resolved or not; null until it is read. */
+  /** The chosen comment as it was last read, resolved or not; null until it is. */
   comment: Comment | null;
-  /** What previous and next go through, and where the chosen one is in it. */
-  walk: { scope: Scope; comments: readonly Comment[]; at: number };
+  /** It was deleted while its thread was open. */
+  gone: boolean;
+  /** Why what has become of it can't be read, and the way to read it again. */
+  lost: { error: unknown; again: () => void } | null;
+  /** What previous and next go through, as far as it is read, where the chosen one is in it, and how many there are. */
+  walk: { scope: Scope; comments: readonly Comment[]; at: number; count: number };
   /** Opens the thread of a comment the page shows, in place. */
   choose: (id: string) => void;
   /** Opens a comment's page, with its thread. */
@@ -58,9 +65,16 @@ export interface CommentsApi {
   draft: Draft | null;
   /** Starts a comment on what is selected, or without it on the page's entry. */
   begin: (selection: CommentSelection | null) => void;
-  /** What is typed in the new comment, or in a thread's reply: kept until it is sent. */
-  typed: (id: string) => string;
-  type: (id: string, text: string) => void;
+  /** What is typed in a new comment (by `draftKey`), or in a thread's reply (by its id): kept until it is sent. */
+  typed: (key: string) => string;
+  type: (key: string, text: string) => void;
+  /** Its text is on its way: it isn't sent again, nor changed. */
+  sending: (key: string) => boolean;
+  /** Why it wasn't taken, until it is changed or sent again. */
+  refused: (key: string) => unknown;
+  /** Follows a text on its way: `sent` with null once it is, or with why not. */
+  sends: (key: string) => void;
+  sent: (key: string, error: unknown) => void;
   /** After a comment was written, answered, resolved…: everything that shows it is read again. */
   wrote: (comment: Comment | null) => Promise<void>;
   /** The comment was resolved: on to the next in the list, or closed. */
@@ -70,7 +84,8 @@ export interface CommentsApi {
   /** "Edit this" shows beside the selection and has Comment in it. */
   joined: boolean;
   setJoined: (joined: boolean) => void;
-  setFound: (found: readonly string[]) => void;
+  /** Which comments the page shows, in its order, and the entries it shows anything of. */
+  setFound: (found: readonly string[], entries: readonly string[]) => void;
   setOnStage: (stage: OnStage | null) => void;
   onStage: OnStage | null;
   /** Shows the tab, or closes the panel when it is the one shown. */
@@ -91,7 +106,17 @@ export function useComments(): CommentsApi | null {
   return value?.available ? value : null;
 }
 
+/** A map with a key set, or without it; the same one where that is no change. */
+function changedMap<T>(map: ReadonlyMap<string, T>, key: string, value: T | undefined): ReadonlyMap<string, T> {
+  if (map.get(key) === value) return map;
+  const next = new Map(map);
+  if (value === undefined) next.delete(key);
+  else next.set(key, value);
+  return next;
+}
+
 const NONE: readonly Comment[] = [];
+const together = (reads: UseQueryResult<Comment[]>[]): readonly Comment[] => reads.flatMap((read) => read.data ?? []);
 const sameFound = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
 export function CommentsProvider({ staged, children }: { staged: Staged | null; children: ReactNode }) {
@@ -119,15 +144,15 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     retry: false,
   });
   const entry = staged?.id ?? null;
-  const entryQuery = useQuery({
-    queryKey: ["comments", "entry", entry, changeset],
-    enabled: available && entry !== null,
-    // All of them: the page marks each, and an entry has at most two pages of open ones.
+  // All of an entry's: the page marks each, and an entry has at most 200 open ones.
+  const ofEntry = (id: string | null) => ({
+    queryKey: ["comments", "entry", id, changeset],
+    enabled: available && id !== null,
     queryFn: async () => {
       const items: Comment[] = [];
       let cursor: string | null = null;
       do {
-        const page: AuthoringResult<"comments.list"> = await api.call("comments.list", { entry: entry!, limit: PAGE, ...layer, ...(cursor ? { cursor } : {}) });
+        const page: AuthoringResult<"comments.list"> = await api.call("comments.list", { entry: id!, limit: PAGE, ...layer, ...(cursor ? { cursor } : {}) });
         items.push(...page.items);
         cursor = page.next;
       } while (cursor !== null);
@@ -135,21 +160,26 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     },
     retry: false,
   });
+  const entryQuery = useQuery(ofEntry(entry));
 
   const [found, setFoundState] = useState<readonly string[]>([]);
-  const setFound = useCallback((next: readonly string[]) => setFoundState((now) => (sameFound(now, next) ? now : next)), []);
+  const [entries, setEntries] = useState<readonly string[]>([]);
+  const setFound = useCallback((next: readonly string[], on: readonly string[]) => {
+    setFoundState((now) => (sameFound(now, next) ? now : next));
+    setEntries((now) => (sameFound(now, on) ? now : on));
+  }, []);
   const siteRead = useMemo(() => siteQuery.data?.pages.flatMap((page) => page.items) ?? NONE, [siteQuery.data]);
-  // The open page's comments stand in its order; the others' as they were written.
-  const siteComments = useMemo(() => {
-    const at = siteRead.findIndex((c) => c.entry.id === entry);
-    if (at < 0) return siteRead;
-    const own = siteRead.filter((c) => c.entry.id === entry);
-    const rest = siteRead.filter((c) => c.entry.id !== entry);
-    const before = siteRead.slice(0, at).filter((c) => c.entry.id !== entry).length;
-    return [...rest.slice(0, before), ...inPageOrder(own, found), ...rest.slice(before)];
-  }, [siteRead, entry, found]);
+  const siteComments = useMemo(() => siteOrder(siteRead, entry, found), [siteRead, entry, found]);
+  // What the page shows of other entries (an author, a teaser) is read by entry where the site's list isn't all here.
+  const allHere = siteQuery.data !== undefined && !siteQuery.hasNextPage && (site === null || staged === null || staged.site === null || staged.site === site);
+  const others = useQueries({ queries: allHere || siteQuery.isPending ? [] : entries.filter((id) => id !== entry).map(ofEntry), combine: together });
   const locale = staged?.locale ?? null;
-  const pageComments = useMemo(() => (entry === null ? NONE : onPage(entryQuery.data ?? NONE, siteRead, entry, locale, found)), [entry, entryQuery.data, siteRead, locale, found]);
+  const pageComments = useMemo(() => (entry === null ? NONE : onPage(entryQuery.data ?? NONE, onceEach(siteRead, others), entry, locale, found)), [entry, entryQuery.data, siteRead, others, locale, found]);
+  const markable = useMemo(() => {
+    const all = onceEach(entryQuery.data ?? NONE, others, siteRead);
+    const shown = new Set(entries);
+    return entries.length === 0 ? all : all.filter((c) => c.entry.id === entry || shown.has(c.entry.id));
+  }, [entryQuery.data, others, siteRead, entries, entry]);
 
   const [wantedScope, setScope] = useState<Scope>("site");
   const scope = entry === null ? "site" : wantedScope;
@@ -179,10 +209,20 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     queryFn: async () => (await api.call("comments.list", { ids: [chosen!], state: "all", ...layer })).items[0] ?? null,
     retry: false,
   });
-  const comment = chosen === null ? null : (known ?? one.data ?? null);
+  // Somebody else may resolve or delete it while it is read or answered: its thread stays, as it was, until what has become of it is read.
+  const lastRead = useRef<Comment | null>(null);
+  const now = known ?? one.data ?? null;
+  if (now !== null) lastRead.current = now;
+  const comment = chosen === null ? null : (now ?? (lastRead.current?.id === chosen ? lastRead.current : null));
+  const gone = chosen !== null && known === null && one.data === null;
+  const refetchOne = one.refetch;
+  const lostTo = chosen !== null && known === null && one.isError ? one.error : null;
+  const lost = useMemo(() => (lostTo === null ? null : { error: lostTo, again: () => void refetchOne() }), [lostTo, refetchOne]);
   const walked = thread?.from === "site" ? siteComments : pageComments;
   const at = walked.findIndex((c) => c.id === chosen);
-  const walk = useMemo(() => ({ scope: thread?.from ?? ("page" as const), comments: walked, at }), [thread?.from, walked, at]);
+  const siteTotal = siteQuery.hasNextPage ? (siteQuery.data?.pages.at(-1)?.total ?? 0) : siteComments.length;
+  const count = thread?.from === "site" ? Math.max(siteTotal, siteComments.length) : walked.length;
+  const walk = useMemo(() => ({ scope: thread?.from ?? ("page" as const), comments: walked, at, count }), [thread?.from, walked, at, count]);
 
   const tabShown = panel.shown === "comments";
   const [selection, setSelection] = useState<CommentSelection | null>(null);
@@ -191,17 +231,38 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const say = useCallback((text: string) => setToast((now) => ({ id: (now?.id ?? 0) + 1, text })), []);
 
-  const [texts, setTexts] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const typed = useCallback((id: string) => texts.get(id) ?? "", [texts]);
-  const type = useCallback(
-    (id: string, text: string) =>
-      setTexts((now) => {
-        const next = new Map(now);
-        if (text === "") next.delete(id);
-        else next.set(id, text);
-        return next;
-      }),
-    [],
+  const user = useSessionInfo()?.user.id ?? null;
+  const [texts, setTexts] = useState<ReadonlyMap<string, string>>(() => readTyped(user));
+  const textsOf = useRef(user);
+  useEffect(() => {
+    if (textsOf.current === user) return keepTyped(user, texts);
+    // Who it is was read after this was drawn, or somebody else signed in.
+    textsOf.current = user;
+    setTexts(readTyped(user));
+  }, [user, texts]);
+  const typed = useCallback((key: string) => texts.get(key) ?? "", [texts]);
+  const type = useCallback((key: string, text: string) => {
+    setTexts((now) => changedMap(now, key, text === "" ? undefined : text));
+    setRefusals((now) => changedMap(now, key, undefined));
+  }, []);
+  const [onTheirWay, setOnTheirWay] = useState<ReadonlyMap<string, true>>(() => new Map());
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, unknown>>(() => new Map());
+  const sending = useCallback((key: string) => onTheirWay.has(key), [onTheirWay]);
+  const refused = useCallback((key: string) => refusals.get(key) ?? null, [refusals]);
+  const sends = useCallback((key: string) => {
+    setOnTheirWay((now) => changedMap(now, key, true));
+    setRefusals((now) => changedMap(now, key, undefined));
+  }, []);
+  const sent = useCallback(
+    (key: string, error: unknown) => {
+      setOnTheirWay((now) => changedMap(now, key, undefined));
+      if (error === null) return type(key, "");
+      setRefusals((now) => changedMap(now, key, error));
+      // Its thread is closed: nothing there says that it failed.
+      const { thread: open, draft: writing } = latest.current;
+      if (open?.id !== key && (writing === null || draftKey(writing) !== key)) say(t("comments.notSent"));
+    },
+    [type, say, t],
   );
 
   const keepOpener = () => {
@@ -209,8 +270,8 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     // Gone through with previous and next: what opened the first one.
     if (active instanceof HTMLElement && active !== document.body && active.closest("[data-comment-thread]") === null) opener.current = active;
   };
-  const latest = useRef({ staged, onStage, found, scope, tabShown, walk, thread, changeset, panel });
-  latest.current = { staged, onStage, found, scope, tabShown, walk, thread, changeset, panel };
+  const latest = useRef({ staged, onStage, found, scope, tabShown, walk, thread, draft, changeset, panel, siteQuery });
+  latest.current = { staged, onStage, found, scope, tabShown, walk, thread, draft, changeset, panel, siteQuery };
 
   const show = useCallback((id: string, on: string | null, from: Scope) => {
     keepOpener();
@@ -250,14 +311,6 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     },
     [goTo],
   );
-  const step = useCallback(
-    (by: 1 | -1) => {
-      const { comments, at: now, scope: from } = latest.current.walk;
-      const next = comments[(now + by + comments.length) % comments.length];
-      if (next) goTo(next, from);
-    },
-    [goTo],
-  );
   const close = useCallback(() => {
     setThread(null);
     setDraft(null);
@@ -275,14 +328,60 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
       (target ?? document.getElementById("main"))?.focus();
     });
   }, []);
+  /** The list a thread is walked through, read on until `enough` says so or there is no more; null where that fails. */
+  const readOn = useCallback(async (enough: (comments: readonly Comment[]) => boolean): Promise<readonly Comment[] | null> => {
+    const { walk: now, staged: on, found: shown, siteQuery: query } = latest.current;
+    let list = now.comments;
+    let more = now.scope === "site" && query.hasNextPage;
+    let still = 0;
+    while (more && !enough(list)) {
+      const before = list.length;
+      // A read that is out already (a live refresh) is waited for, not broken off.
+      const read = await query.fetchNextPage({ cancelRefetch: false });
+      if (read.isError) return null;
+      list = siteOrder(read.data?.pages.flatMap((page) => page.items) ?? [], on?.id ?? null, shown);
+      more = read.hasNextPage;
+      still = list.length <= before ? still + 1 : 0;
+      if (still > 3) return null;
+    }
+    return list;
+  }, []);
+  const reading = useRef(false);
+  /** Goes to what `pick` finds in the list, read as far as it needs; not if the person has left the thread meanwhile. */
+  const goOn = useCallback(
+    async (enough: (comments: readonly Comment[]) => boolean, pick: (comments: readonly Comment[]) => Comment | undefined) => {
+      if (reading.current) return;
+      const from = latest.current.thread;
+      reading.current = true;
+      const list = await readOn(enough).finally(() => (reading.current = false));
+      if (from === null || latest.current.thread?.id !== from.id) return;
+      if (list === null) return say(t("comments.notRead"));
+      const next = pick(list);
+      if (next) goTo(next, from.from);
+      else close();
+    },
+    [goTo, readOn, say, t],
+  );
+  const step = useCallback(
+    (by: 1 | -1) => {
+      const { comments, at: now, scope: from } = latest.current.walk;
+      const more = from === "site" && latest.current.siteQuery.hasNextPage;
+      const to = now < 0 ? (by === 1 ? 0 : -1) : now + by;
+      // Back from the first is the last, which is known once all are read.
+      if (more && (to < 0 || to >= comments.length)) return void goOn((list) => to >= 0 && to < list.length, (list) => list[to] ?? (by === 1 ? list[0] : list.at(-1)));
+      const next = comments[(to + comments.length) % comments.length];
+      if (next) goTo(next, from);
+    },
+    [goOn, goTo],
+  );
   // To another entry, or off the entries: its thread closes. What was typed is kept for the next time.
   useEffect(() => {
     setSelection(null);
-    setFoundState([]);
+    setFound([], []);
     const on = entryInPath(pathname);
     setThread((now) => (now !== null && now.on !== on ? null : now));
     setDraft((now) => (now !== null && now.entry !== on ? null : now));
-  }, [pathname]);
+  }, [pathname, setFound]);
 
   const begin = useCallback((from: CommentSelection | null) => {
     const on = from?.entry ?? latest.current.staged?.id ?? null;
@@ -305,13 +404,13 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
   const resolved = useCallback(
     (id: string) => {
       say(t("comments.resolved"));
-      const { comments, at: now, scope: from } = latest.current.walk;
-      const rest = comments.filter((c) => c.id !== id);
-      const next = latest.current.thread?.from === "site" || rowOf.current !== null || latest.current.tabShown ? (rest[now] ?? rest[0]) : undefined;
-      if (next) goTo(next, from);
-      else close();
+      const { at: now } = latest.current.walk;
+      if (latest.current.thread?.from !== "site" && rowOf.current === null && !latest.current.tabShown) return close();
+      const without = (list: readonly Comment[]) => list.filter((c) => c.id !== id);
+      const place = Math.max(now, 0);
+      void goOn((list) => without(list).length > place, (list) => without(list)[place] ?? without(list)[0]);
     },
-    [close, goTo, say, t],
+    [close, goOn, say, t],
   );
   const toggleTab = useCallback(() => {
     const { panel: now, tabShown: shown } = latest.current;
@@ -335,6 +434,7 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
       isLoadingMore: siteQuery.isFetchingNextPage,
     },
     page: pageComments,
+    markable,
     pageError: entryQuery.data === undefined ? entryQuery.error : null,
     pagePending: entry !== null && entryQuery.isPending,
     staged,
@@ -348,6 +448,8 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     picked,
     chosen,
     comment,
+    gone,
+    lost,
     walk,
     choose,
     open,
@@ -357,6 +459,10 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     begin,
     typed,
     type,
+    sending,
+    refused,
+    sends,
+    sent,
     wrote,
     resolved,
     selection,
@@ -389,12 +495,27 @@ export function useCommentWrites() {
   const comments = useContext(CommentsContext);
   const { changeset } = useWorkingIn();
   const wrote = comments?.wrote;
+  // What becomes of a text is the write's own to follow: the thread it was written in may be closed by then.
+  const { sends, sent } = comments ?? {};
   return {
     create: useMutation({
       mutationFn: ({ draft, body }: { draft: Draft; body: string }) => api.call("comments.create", { ...anchorOf(draft), body, ...(changeset ? { changeset } : {}) }),
-      onSuccess: (comment) => wrote?.(comment),
+      onMutate: ({ draft }) => sends?.(draftKey(draft)),
+      onSuccess: (comment, { draft }) => {
+        sent?.(draftKey(draft), null);
+        return wrote?.(comment);
+      },
+      onError: (error, { draft }) => sent?.(draftKey(draft), error),
     }),
-    reply: useMutation({ mutationFn: (input: { comment: string; body: string }) => api.call("comments.reply", input), onSuccess: (comment) => wrote?.(comment) }),
+    reply: useMutation({
+      mutationFn: (input: { comment: string; body: string }) => api.call("comments.reply", input),
+      onMutate: ({ comment }) => sends?.(comment),
+      onSuccess: (comment) => {
+        sent?.(comment.id, null);
+        return wrote?.(comment);
+      },
+      onError: (error, { comment }) => sent?.(comment, error),
+    }),
     settle: useMutation({
       mutationFn: ({ comment, to }: { comment: string; to: "resolve" | "reopen" }) => api.call(to === "resolve" ? "comments.resolve" : "comments.reopen", { comment }),
       // Not waited for: the next thread opens at once.

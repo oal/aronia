@@ -14,6 +14,8 @@ const EDGE = 12;
 export const PLACE_WAIT_MS = 1500;
 
 export interface PopoverPlace {
+  /** Whose thread it is: while it is the same one's it stays where it was when its words go. */
+  of: string;
   frame: HTMLIFrameElement | null;
   /** Where the words are in the frame; null while that isn't known, or nowhere. */
   rect: RegionRect | null;
@@ -21,14 +23,14 @@ export interface PopoverPlace {
   waits: boolean;
 }
 
-/** Puts the thread at the words: under them, else over them, inside the stage. */
-function placeAt(el: HTMLElement, frame: HTMLIFrameElement | null, rect: RegionRect | null) {
+/** Puts the thread at the words: under them, else over them, inside the stage. Without words where it `stood`, else at the top. */
+function placeAt(el: HTMLElement, frame: HTMLIFrameElement | null, rect: RegionRect | null, stood: { left: number; top: number } | null) {
   const stage = document.querySelector<HTMLElement>(".editor-stage")?.getBoundingClientRect();
   const whole = stage && stage.width > 0 ? stage : { left: 0, top: 0, right: window.innerWidth };
   const bottom = stageBottom() - EDGE;
   const { offsetWidth: width, offsetHeight: height } = el;
   const top = whole.top + EDGE;
-  let at = { left: whole.right - EDGE - width, top };
+  let at = stood ?? { left: whole.right - EDGE - width, top };
   if (rect !== null) {
     const words = inWindow(frame, rect);
     const under = words.bottom + GAP;
@@ -43,10 +45,16 @@ export function CommentPopover({ title, hiddenTitle, place, opened, onStep, onCl
   const { t } = useI18n();
   const titleId = useId();
   const root = useRef<HTMLDivElement>(null);
-  const { frame, rect, waits } = place;
+  const { of, frame, rect, waits } = place;
+  const stood = useRef<string | null>(null);
   const put = useCallback(() => {
-    if (root.current) placeAt(root.current, frame, rect);
-  }, [frame, rect]);
+    const el = root.current;
+    if (!el) return;
+    const at = (name: string) => Number.parseFloat(el.style.getPropertyValue(name));
+    placeAt(el, frame, rect, rect === null && stood.current === of ? { left: at("--thread-left"), top: at("--thread-top") } : null);
+    if (rect !== null) stood.current = of;
+    else if (stood.current !== of) stood.current = null;
+  }, [of, frame, rect]);
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -78,6 +86,11 @@ export function CommentPopover({ title, hiddenTitle, place, opened, onStep, onCl
     if (!el || el.contains(document.activeElement)) return;
     (el.querySelector<HTMLElement>("[data-testid=comment-new]") ?? el).focus({ preventScroll: true });
   }, [opened]);
+  // What had the focus may go with what somebody else did to the comment: the thread takes it, so it isn't lost to the page.
+  const holds = useRef(false);
+  useLayoutEffect(() => {
+    if (holds.current && document.activeElement === document.body) root.current?.focus({ preventScroll: true });
+  });
   const latest = useRef({ onClose, closes });
   latest.current = { onClose, closes };
   useEffect(() => {
@@ -93,7 +106,7 @@ export function CommentPopover({ title, hiddenTitle, place, opened, onStep, onCl
     return () => document.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <div ref={root} className="comment-popover" role="dialog" aria-labelledby={titleId} tabIndex={-1} data-comment-thread="" data-testid="comment-popover">
+    <div ref={root} className="comment-popover" role="dialog" aria-labelledby={titleId} tabIndex={-1} onFocus={() => (holds.current = true)} onBlur={(event) => (holds.current = !event.target.isConnected)} data-comment-thread="" data-testid="comment-popover">
       <header className="comment-head">
         <h2 id={titleId}>
           {hiddenTitle ? <span className="visually-hidden">{hiddenTitle}, </span> : null}

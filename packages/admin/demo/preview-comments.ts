@@ -16,6 +16,7 @@ if (window.parent !== window) {
         const [of, locale = "", field] = element.dataset["aronia"]!.split(":");
         return of === entry && (path === undefined || field === path) && !element.hidden ? [{ element, locale }] : [];
       }),
+    entries: () => [...document.querySelectorAll<HTMLElement>("[data-aronia]")].map((element) => element.dataset["aronia"]!.split(":")[0]!),
     quiet: () => browsing,
     select: (selection, write) => say({ type: "aronia:selection", selection, ...(write ? { write: true } : {}) }),
     chosen: (id, marker) => say({ type: "aronia:chosen", id, ...(marker ? { marker: true } : {}) }),

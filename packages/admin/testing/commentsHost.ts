@@ -28,7 +28,7 @@ export interface FakeComment {
   agent: boolean;
   createdAt: string;
   state: "open" | "resolved";
-  textChanged?: boolean;
+  textChanged?: boolean | null;
   fixedIn?: { changeset: string | null; title: string | null; state: string | null; owner: Who | null; by: Who; agent: boolean; at: string } | null;
   resolvedBy?: Who | null;
   resolvedAt?: string | null;
@@ -64,7 +64,7 @@ export function commentsHost(seed: readonly FakeComment[], { me, entryOf, change
   const view = (c: FakeComment, changeset: string | null): Json =>
     ({
       ...c,
-      textChanged: c.state === "open" && (c.textChanged === true || (changed?.(c, changeset) ?? false)),
+      textChanged: c.textChanged === null ? null : c.state === "open" && (c.textChanged === true || (changed?.(c, changeset) ?? false)),
       mayDelete: mine(c.author),
       replies: (c.replies ?? []).map((r) => ({ ...r, mayDelete: mine(r.author) })),
     }) as unknown as Json;

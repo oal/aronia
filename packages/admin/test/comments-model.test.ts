@@ -49,7 +49,7 @@ describe("what a comment is on", () => {
 
   it("gives the page the words to find, and the tone", () => {
     expect(draftMark(draft)).toMatchObject({ id: "draft", tone: "draft", quote: "words" });
-    expect(markOf(comment("a"), "NB", "Nora Berg: a")).toEqual({ id: "a", entry: "e1", locale: null, path: null, tone: "open", label: "NB", name: "Nora Berg: a" });
+    expect(markOf(comment("a"), "NB", "Nora Berg")).toEqual({ id: "a", entry: "e1", locale: null, path: null, tone: "open", label: "NB", name: "Nora Berg" });
     expect(markOf(comment("a", { fixedIn: { changeset: "c" } }), "Fixed", "a").tone).toBe("fixed");
   });
 });

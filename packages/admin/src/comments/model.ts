@@ -36,6 +36,26 @@ export function inPageOrder(comments: readonly Comment[], found: readonly string
   return comments.map((comment, i) => ({ comment, i })).sort((a, b) => (at.get(a.comment.id) ?? Infinity) - (at.get(b.comment.id) ?? Infinity) || a.i - b.i).map((c) => c.comment);
 }
 
+/** The site's comments as the list has them: the open page's in its order, the others as they were written. */
+export function siteOrder(read: readonly Comment[], entry: string | null, found: readonly string[]): readonly Comment[] {
+  const at = read.findIndex((c) => c.entry.id === entry);
+  if (at < 0) return read;
+  const rest = read.filter((c) => c.entry.id !== entry);
+  return [...rest.slice(0, at), ...inPageOrder(read.filter((c) => c.entry.id === entry), found), ...rest.slice(at)];
+}
+
+/** Comments once each, from several reads. */
+export function onceEach(...reads: readonly (readonly Comment[])[]): Comment[] {
+  return [...new Map(reads.flat().map((c) => [c.id, c])).values()];
+}
+
+/** Those an agent finds only when it names their changeset, by it: their entry exists nowhere else. */
+export function onlyInChangesets(comments: readonly Comment[]): { changeset: string; ids: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const { id, entry } of comments) if (entry.changeset !== null) groups.set(entry.changeset, [...(groups.get(entry.changeset) ?? []), id]);
+  return [...groups].map(([changeset, ids]) => ({ changeset, ids }));
+}
+
 /** This page's comments: its entry's, and those of other entries it shows (an author's name). */
 export function onPage(own: readonly Comment[], others: readonly Comment[], entry: string | null, locale: string | null, found: readonly string[]): Comment[] {
   const shown = new Set(found);
@@ -65,6 +85,11 @@ export interface Draft {
 
 /** The id the page knows the comment being written by. */
 export const DRAFT_ID = "draft";
+
+/** What is typed about these words is kept under, until it is sent: other words have a text of their own. */
+export function draftKey({ entry, locale, path, quote, before, after }: Draft): string {
+  return JSON.stringify([entry, locale, path, quote, before, after]);
+}
 
 /** `comments.create`'s anchor: each part only where it says something. */
 export function anchorOf(draft: Draft) {

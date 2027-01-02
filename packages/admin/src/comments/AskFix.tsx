@@ -9,7 +9,7 @@ import { Icon } from "../components/icons.js";
 import { Button, type ButtonProps } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { useComments } from "./CommentsProvider.js";
-import type { Comment } from "./model.js";
+import { onlyInChangesets, type Comment } from "./model.js";
 
 /** The prompt for these comments, in the person's language. */
 export function useFixPrompt(): (comments: readonly Comment[]) => string {
@@ -18,7 +18,8 @@ export function useFixPrompt(): (comments: readonly Comment[]) => string {
   return (comments) => {
     const on = [...new Set(comments.flatMap((c) => c.entry.site ?? []))];
     const fallback = !allSites && site ? site : (sites[0]?.id ?? "-");
-    return t("comments.prompt", { count: comments.length, site: on.length > 0 ? list(on) : fallback, ids: comments.map((c) => c.id).join(", ") });
+    const ask = t("comments.prompt", { count: comments.length, site: on.length > 0 ? list(on) : fallback, ids: comments.map((c) => c.id).join(", ") });
+    return [ask, ...onlyInChangesets(comments).map(({ changeset, ids }) => t("comments.prompt.changeset", { count: ids.length, changeset, ids: ids.join(", ") }))].join("\n\n");
   };
 }
 

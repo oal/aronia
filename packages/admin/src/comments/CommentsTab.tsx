@@ -166,7 +166,7 @@ function Foot({ picked }: { picked: readonly Comment[] }) {
       {assistant ? <AskAssistant assistant={assistant} comments={picked} label={none ? t("comments.choose") : t("comments.askAssistant", { count: picked.length })} variant="primary" /> : null}
       {assistant && none ? null : (
         <Button variant={assistant ? "secondary" : "primary"} {...(none ? {} : { icon: "copy" as const })} isDisabled={none} onPress={() => void copy(picked)} data-testid="comments-copy">
-          {none ? t("comments.choose") : t("comments.copy")}
+          {none ? t("comments.choose") : t("comments.copyCount", { count: picked.length })}
         </Button>
       )}
       <p className="comments-note">{t("comments.fixNote")}</p>

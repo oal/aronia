@@ -2,7 +2,7 @@
 // the person may do. Presentational but for its writes; CommentPopover.tsx puts it over the page.
 import { Link } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { TextArea, TextField } from "react-aria-components";
+import { Label, TextArea, TextField } from "react-aria-components";
 import { useAdminClient } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { initials } from "../components/PersonMenu.js";
@@ -12,7 +12,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { actorName, actorWithClient, changesetTitle } from "../model/review.js";
 import { AskAssistant, useCopyForAgent, useFixingAssistant } from "./AskFix.js";
 import { useComments, useCommentWrites } from "./CommentsProvider.js";
-import { DRAFT_ID, mayBeFixed, type Comment, type Draft, type Reply } from "./model.js";
+import { draftKey, mayBeFixed, type Comment, type Draft, type Reply } from "./model.js";
 
 /** The most characters a comment or a reply has (the core's limit). */
 const BODY = 4_000;
@@ -90,15 +90,21 @@ export function CommentThread({ comment, marked }: { comment: Comment; /** The p
   const mayWrite = comments?.mayWrite ?? false;
   const mayResolve = comments?.mayResolve ?? false;
   const fixed = fixedIn(comment);
-  const problem = reply.error ?? settle.error ?? remove.error;
-  const busy = reply.isPending || settle.isPending;
+  const sending = comments?.sending(comment.id) ?? false;
+  const problem = comments?.refused(comment.id) ?? settle.error ?? remove.error;
+  const busy = sending || settle.isPending;
+  const settledBy = comment.state !== "resolved" ? null : comment.resolvedBy ? t("comments.resolvedBy", { who: actorWithClient(comment.resolvedBy, i18n, adminClient) }) : t("comments.resolved");
+  // Said when it happens while the thread is open, by somebody else or by a publish.
+  const [first] = useState(comment.state);
+  const toFix = mayBeFixed(comment);
+  // Half an answer stays where it is written, whatever became of the comment: a resolved one takes answers too.
+  const answers = mayWrite && (toFix || text !== "" || sending);
   const send = () => {
     if (busy || text.trim() === "") return;
     reply.mutate(
       { comment: comment.id, body: text.trim() },
       {
         onSuccess: () => {
-          comments?.type(comment.id, "");
           // Reply has nothing to send now, and a disabled button can't keep the focus: the thread takes it.
           const active = document.activeElement;
           if (active instanceof HTMLButtonElement) active.closest<HTMLElement>("[data-comment-thread]")?.focus({ preventScroll: true });
@@ -124,9 +130,13 @@ export function CommentThread({ comment, marked }: { comment: Comment; /** The p
         ))}
       </ol>
       {problem ? <ProblemNotice error={problem} /> : null}
-      {comment.state === "resolved" ? (
-        <p className="comment-state">
-          <Badge tone="success">{comment.resolvedBy ? t("comments.resolvedBy", { who: actorWithClient(comment.resolvedBy, i18n, adminClient) }) : t("comments.resolved")}</Badge>
+      {comments?.lost ? <Lost {...comments.lost} /> : null}
+      <p className="visually-hidden" role="status">
+        {first === "open" ? settledBy : null}
+      </p>
+      {settledBy !== null ? (
+        <p className="comment-state" data-testid="comment-resolved">
+          <Badge tone="success">{settledBy}</Badge>
         </p>
       ) : fixed !== null ? (
         <div className="comment-state" data-testid="comment-fixed">
@@ -140,35 +150,33 @@ export function CommentThread({ comment, marked }: { comment: Comment; /** The p
           <p className="comment-note">{t("comments.fixedWaits")}</p>
         </div>
       ) : null}
-      {mayBeFixed(comment) && mayWrite ? (
-        <>
-          <CommentBox label={t("comments.reply")} value={text} onChange={(next) => comments?.type(comment.id, next)} onSend={send} rows={1} disabled={reply.isPending} testId="comment-reply" />
-          <div className="comment-actions">
+      {answers ? <CommentBox label={t("comments.reply")} value={text} onChange={(next) => comments?.type(comment.id, next)} onSend={send} rows={1} disabled={sending} testId="comment-reply" /> : null}
+      {answers || (mayResolve && !toFix) ? (
+        <div className="comment-actions">
+          {answers ? (
             <Button size="sm" isDisabled={text.trim() === ""} onPress={send} data-testid="comment-reply-send">
               {t("comments.reply")}
             </Button>
-            {mayResolve ? (
-              <Button size="sm" onPress={() => (busy ? undefined : settle.mutate({ comment: comment.id, to: "resolve" }, { onSuccess: () => comments?.resolved(comment.id) }))} data-testid="comment-resolve">
-                {t("comments.resolve")}
-              </Button>
-            ) : null}
-            {assistant ? (
-              <AskAssistant assistant={assistant} comments={[comment]} label={t("comments.askFix")} variant="quiet" size="sm" />
-            ) : (
-              <Button size="sm" variant="quiet" icon="copy" onPress={() => void copy([comment])} data-testid="comment-copy">
-                {t("comments.copy")}
-              </Button>
-            )}
-          </div>
-          {byHand}
-        </>
-      ) : mayResolve && !mayBeFixed(comment) ? (
-        <div className="comment-actions">
-          <Button size="sm" isDisabled={busy} onPress={() => settle.mutate({ comment: comment.id, to: "reopen" })} data-testid="comment-reopen">
-            {t("comments.reopen")}
-          </Button>
+          ) : null}
+          {mayResolve && !toFix ? (
+            <Button size="sm" isDisabled={busy} onPress={() => settle.mutate({ comment: comment.id, to: "reopen" })} data-testid="comment-reopen">
+              {t("comments.reopen")}
+            </Button>
+          ) : mayResolve ? (
+            <Button size="sm" onPress={() => (busy ? undefined : settle.mutate({ comment: comment.id, to: "resolve" }, { onSuccess: () => comments?.resolved(comment.id) }))} data-testid="comment-resolve">
+              {t("comments.resolve")}
+            </Button>
+          ) : null}
+          {!toFix ? null : assistant ? (
+            <AskAssistant assistant={assistant} comments={[comment]} label={t("comments.askFix")} variant="quiet" size="sm" />
+          ) : (
+            <Button size="sm" variant="quiet" icon="copy" onPress={() => void copy([comment])} data-testid="comment-copy">
+              {t("comments.copy")}
+            </Button>
+          )}
         </div>
       ) : null}
+      {toFix ? byHand : null}
       <ConfirmDialog
         isOpen={deleting !== null}
         onOpenChange={(isOpen) => (isOpen ? undefined : setDeleting(null))}
@@ -182,29 +190,70 @@ export function CommentThread({ comment, marked }: { comment: Comment; /** The p
   );
 }
 
+function Lost({ error, again }: { error: unknown; again: () => void }) {
+  const { t } = useI18n();
+  return (
+    <ProblemNotice error={error}>
+      <Button size="sm" onPress={again} data-testid="comment-again">
+        {t("common.retry")}
+      </Button>
+    </ProblemNotice>
+  );
+}
+
+/** A thread without its comment: on its way, not readable, or deleted by somebody else, with what the person was writing in it. */
+export function CommentAbsent({ id }: { id: string }) {
+  const { t } = useI18n();
+  const comments = useComments();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const text = comments?.typed(id) ?? "";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      comments?.say(t("comments.copiedReply"));
+    } catch {
+      box.current?.select();
+    }
+  };
+  if (!comments?.gone) return comments?.lost ? <Lost {...comments.lost} /> : <p className="muted">{t("common.loading")}</p>;
+  return (
+    <div className="comment-thread" data-testid="comment-gone">
+      <p role="status">{t("comments.deleted")}</p>
+      {text !== "" ? (
+        <>
+          <TextField className="field comment-box" value={text} isReadOnly>
+            <Label className="field-label">{t("comments.unsent")}</Label>
+            <TextArea ref={box} className="input textarea" rows={2} />
+          </TextField>
+          <div className="comment-actions">
+            <Button size="sm" icon="copy" onPress={() => void copy()} data-testid="comment-copy-text">
+              {t("comments.copyReply")}
+            </Button>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** A new comment: what it is about, and what should change. */
 export function CommentComposer({ draft, hasPage }: { draft: Draft; /** The entry has a page of its own. */ hasPage: boolean }) {
   const { t } = useI18n();
   const comments = useComments();
   const { create } = useCommentWrites();
-  const text = comments?.typed(DRAFT_ID) ?? "";
+  const key = draftKey(draft);
+  const text = comments?.typed(key) ?? "";
+  const sending = comments?.sending(key) ?? false;
+  const problem = comments?.refused(key) ?? null;
   const send = () => {
-    if (create.isPending || text.trim() === "") return;
-    create.mutate(
-      { draft, body: text.trim() },
-      {
-        onSuccess: (comment) => {
-          comments?.type(DRAFT_ID, "");
-          comments?.choose(comment.id);
-        },
-      },
-    );
+    if (sending || text.trim() === "") return;
+    create.mutate({ draft, body: text.trim() }, { onSuccess: (comment) => comments?.choose(comment.id) });
   };
   return (
     <div className="comment-thread" data-testid="comment-composer">
       {draft.quote !== null ? <Quote>{draft.quote}</Quote> : <p className="comment-quote">{t(draft.path !== null ? "comments.about.field" : hasPage ? "comments.about.page" : "comments.about.entry")}</p>}
-      <CommentBox label={t("comments.new.what")} value={text} onChange={(next) => comments?.type(DRAFT_ID, next)} onSend={send} rows={3} disabled={create.isPending} testId="comment-new" />
-      {create.error ? <ProblemNotice error={create.error} /> : null}
+      <CommentBox label={t("comments.new.what")} value={text} onChange={(next) => comments?.type(key, next)} onSend={send} rows={3} disabled={sending} testId="comment-new" />
+      {problem ? <ProblemNotice error={problem} /> : null}
       <div className="comment-actions">
         <Button size="sm" variant="primary" isDisabled={text.trim() === ""} onPress={send} data-testid="comment-send">
           {t("comments.write")}
@@ -213,7 +262,7 @@ export function CommentComposer({ draft, hasPage }: { draft: Draft; /** The entr
           size="sm"
           variant="quiet"
           onPress={() => {
-            comments?.type(DRAFT_ID, "");
+            comments?.type(key, "");
             comments?.close();
           }}
           data-testid="comment-cancel"

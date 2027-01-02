@@ -32,7 +32,7 @@ import {
 } from "@aronia-cms/preview/protocol";
 
 export { MAX_OUTLINE_BLOCKS };
-export { readPreviewMessage } from "@aronia-cms/preview/protocol";
+export { MAX_COMMENT_MARKS, readPreviewMessage } from "@aronia-cms/preview/protocol";
 export type { FocusRequest, OutlineBlock, PageEdit, ScrollPosition };
 export type { EditOffer, RegionRect, RegionUpdate } from "@aronia-cms/preview/protocol";
 
@@ -340,7 +340,7 @@ export type CommentsSaid =
   | { kind: "loaded" }
   | { kind: "selection"; selection: CommentSelection | null; write: boolean }
   | { kind: "chosen"; id: string | null; marker: boolean }
-  | { kind: "marks"; found: readonly string[]; chosen: { id: string; rect: Rect } | null };
+  | { kind: "marks"; found: readonly string[]; entries: readonly string[]; chosen: { id: string; rect: Rect } | null };
 
 /** A plain text field's value as the form shows it, for the page to follow (`previous`: what it showed before). */
 export type PagePatch = Omit<PatchMessage, "type" | "version">;

@@ -585,6 +585,25 @@ html:has(.bar) {
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
+/* The tabs in words, unseen and out of the way: as wide as they would be. */
+.panel-tabs .tab-ruler {
+  position: absolute;
+  display: flex;
+  visibility: hidden;
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+}
+.tab-ruler .split-tab {
+  flex: none;
+}
+.tab-ruler [data-words]::before {
+  content: attr(data-words);
+}
+.panel-tabs .split-tab-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* A tab that is its icon alone has its count in the corner. */
 .panel-tabs .split-tab[data-short] {
   position: relative;

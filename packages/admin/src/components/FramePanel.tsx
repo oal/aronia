@@ -136,9 +136,6 @@ export function usePanel(): PanelState {
 
 const TAB_LABELS = { site: "panel.site", today: "panel.today", comments: "comments.tab", assistant: "assistant.open" } as const;
 
-/** The letters the tabs have room for, with two counts, in the panel beside the page. */
-const WORDS_FIT = 25;
-
 const TAB_ICONS = { site: "site", today: "clock", comments: "comment", assistant: "spark" } as const;
 
 export interface FramePanelProps {
@@ -166,8 +163,6 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
   const words = useWaitsWords(waits);
   const [finding, setFinding] = useState(false);
   const openComments = useComments()?.site.total ?? 0;
-  // Four tabs don't fit in words in any language, and three not in the longest (French).
-  const crowded = panel.tabs.length > 3 || panel.tabs.reduce((letters, id) => letters + t(TAB_LABELS[id]).length, 0) > WORDS_FIT;
   const number = (shown: number | string, words: string) => ({ drawn: <span className="tab-number">{shown}</span>, words });
   const markOf = (id: PanelTab): NonNullable<TabItem<PanelTab>["mark"]> | null => {
     if (id === "today") return waiting.count === null ? null : number(waiting.count, t("today.tab", { count: waiting.count }));
@@ -177,8 +172,7 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
   const items: TabItem<PanelTab>[] = panel.tabs.map((id) => ({
     id,
     label: t(TAB_LABELS[id]),
-    // Where the words don't fit, the one shown says its name and the others are their icons.
-    ...(crowded && id !== tab ? { icon: TAB_ICONS[id], short: true } : {}),
+    small: TAB_ICONS[id],
     mark: markOf(id),
   }));
   const root = useRef<HTMLElement>(null);

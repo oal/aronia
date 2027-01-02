@@ -12,6 +12,7 @@ import { PreviewChannel } from "../editor/preview/link.js";
 import { CommentsButton } from "./CommentsButton.js";
 import { CommentsProvider, useComments } from "./CommentsProvider.js";
 import { CommentsTab } from "./CommentsTab.js";
+import { draftKey } from "./model.js";
 import { PageComments } from "./PageComments.js";
 
 const springHours: Staged = { id: ids.springHours, type: "newsStory", site: "main", locale: "en", status: "changed", title: "Spring opening hours" };
@@ -41,8 +42,9 @@ function Inside({ part, comment, scoped, typed }: Shown) {
       if (typed) comments.type(comment, typed);
     }
     if (part === "composer") {
-      comments.begin({ entry: ids.springHours, locale: "en", path: "summary", quote: "open every day from 10 to 18", before: "", after: "", rect: { x: 0, y: 0, width: 0, height: 0 } });
-      if (typed) comments.type("draft", typed);
+      const words = { entry: ids.springHours, locale: "en", path: "summary", quote: "open every day from 10 to 18", before: "", after: "" };
+      comments.begin({ ...words, rect: { x: 0, y: 0, width: 0, height: 0 } });
+      if (typed) comments.type(draftKey(words), typed);
     }
   }, [ready, began]);
   if (!comments) return null;
@@ -125,6 +127,18 @@ export const Fixed: Story = { args: { part: "thread", comment: libraryComments.f
 export const AgentAsks: Story = { args: { part: "thread", comment: libraryComments.needsYou.id } };
 
 export const Resolved: Story = { args: { part: "thread", comment: libraryComments.resolved.id } };
+
+/** Somebody resolved it while the person was answering: the answer stays, and can be sent all the same. */
+export const ResolvedWhileAnswering: Story = { args: { part: "thread", comment: libraryComments.resolved.id, typed: "It is the stop by the harbor." } };
+
+/** Somebody deleted it while the person was answering. */
+export const DeletedWhileAnswering: Story = { args: { part: "thread", comment: "0195f3c0-0000-7000-8000-00000000dead", typed: "Thank you. I'll write that." } };
+
+/** What has become of it can't be read. */
+export const CannotBeRead: Story = {
+  args: { part: "thread", comment: libraryComments.resolved.id },
+  parameters: { fakeHost: withComments(libraryHost(), { answer: (call) => (/[?&]ids=/.test(call.path) ? problem(503, "unavailable", "busy", "The host is busy.", "Try again in a moment.") : undefined) }) },
+};
 
 export const ThreadWithTheAssistant: Story = { args: { part: "thread", comment: libraryComments.open.id }, parameters: { fakeHost: withComments(assistantHost()), assistant: assistantConfig } };
 

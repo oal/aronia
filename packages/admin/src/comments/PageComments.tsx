@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { stageBottom } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { initials } from "../components/PersonMenu.js";
-import type { PreviewChannel, RegionRect } from "../editor/preview/link.js";
+import { MAX_COMMENT_MARKS, type PreviewChannel, type RegionRect } from "../editor/preview/link.js";
 import { useMediaQuery } from "../editor/preview/layout.js";
 import type { EditorMode } from "../editor/search.js";
 import { inWindow } from "../editor/surface/FieldPopover.js";
@@ -14,11 +14,11 @@ import { actorName } from "../model/review.js";
 import { CommentPopover } from "./CommentPopover.js";
 import { useComments } from "./CommentsProvider.js";
 import { commentKeys } from "./CommentsTab.js";
-import { CommentComposer, CommentThread } from "./CommentThread.js";
-import { DRAFT_ID, draftMark, markOf } from "./model.js";
+import { CommentAbsent, CommentComposer, CommentThread } from "./CommentThread.js";
+import { DRAFT_ID, draftKey, draftMark, markOf, onceEach } from "./model.js";
 
-/** The most comments the page is told of. */
-const MARKS = 200;
+/** AltGr writes a letter, and Windows reports it as Ctrl and Alt. Option on a Mac does too: there Cmd says it is a shortcut. */
+const writesLetter = (event: KeyboardEvent) => !event.metaKey && event.getModifierState("AltGraph");
 /** How long a press on marked words waits for a second one, which edits the text instead. */
 const SECOND_PRESS_MS = 300;
 
@@ -47,18 +47,20 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
         now.setSelection(null);
       } else if (said.kind === "marks") {
         if (!latest.current.takes) return;
-        now.setFound(said.found.filter((id) => id !== DRAFT_ID));
+        now.setFound(said.found.filter((id) => id !== DRAFT_ID), said.entries);
         setAt(said.chosen);
-      } else if (!on) return;
+      } else if (said.kind === "selection" && said.selection === null && !said.write) now.setSelection(null);
+      else if (!on) return;
       else if (said.kind === "selection") {
         window.clearTimeout(second);
         if (said.write && now.mayWrite) now.begin(said.selection);
-        else if (!said.write) now.setSelection(now.mayWrite ? said.selection : null);
+        // Dismissed here, while the page has them selected still: only the person's own act there offers it again.
+        else if (!said.write && (now.selection !== null || document.activeElement === channel.element)) now.setSelection(now.mayWrite ? said.selection : null);
       } else {
         window.clearTimeout(second);
         const { id, marker } = said;
         if (id === null) {
-          if (now.draft === null || now.typed(DRAFT_ID) === "") now.close();
+          if (now.draft === null || now.typed(draftKey(now.draft)) === "") now.close();
         } else if (marker) now.choose(id);
         else second = window.setTimeout(() => latest.current.comments?.choose(id), SECOND_PRESS_MS);
       }
@@ -68,6 +70,12 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
       stop();
     };
   }, [channel]);
+
+  // Nothing is selected on a page that isn't browsed: it says so again when something is.
+  const setSelection = comments?.setSelection;
+  useEffect(() => {
+    if (!browsing) setSelection?.(null);
+  }, [browsing, setSelection]);
 
   // How large the stage draws the page: its markers keep their size.
   const [scale, setScale] = useState(1);
@@ -87,35 +95,36 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
     return () => sizes?.disconnect();
   }, [channel, takes, loads]);
 
-  const open = comments?.comment ?? null;
+  const gone = comments?.gone ?? false;
+  const open = gone ? null : (comments?.comment ?? null);
   const all = useMemo(() => {
     if (!comments || !browsing) return null;
-    const shown = new Map((comments.marks ? [...comments.page, ...comments.site.comments] : []).map((c) => [c.id, c]));
-    if (open !== null && open.state === "open") shown.set(open.id, open);
+    // The open one is marked whatever became of it: its thread stands at the words.
+    const shown = onceEach(open === null ? [] : [open], comments.marks ? comments.markable : []);
     return {
       marks: [
         ...(comments.draft ? [draftMark(comments.draft)] : []),
-        ...[...shown.values()].slice(0, MARKS - 1).map((c) => {
+        ...shown.slice(0, MAX_COMMENT_MARKS - 1).map((c) => {
           const who = actorName(c.author, { t });
           const many = (c.replies?.length ?? 0) + 1;
           const label = c.fixedIn ? t("comments.fixed") : initials(who);
-          return markOf(c, many > 1 ? `${label} · ${many}` : label, t("comments.marker", { who, text: c.body }));
+          return markOf(c, many > 1 ? `${label} · ${many}` : label, t("comments.marker", { who }));
         }),
       ],
-      chosen,
+      chosen: gone ? null : chosen,
       select: comments.mayWrite,
       scale,
       messages: { comment: t("comments.write"), list: t("comments.tab") },
     };
     // The language's words come with `lang`.
-  }, [comments?.page, comments?.site.comments, comments?.marks, comments?.draft, comments?.mayWrite, open, chosen, browsing, scale, lang]);
+  }, [comments?.markable, comments?.marks, comments?.draft, comments?.mayWrite, open, gone, chosen, browsing, scale, lang]);
   useEffect(() => channel.comments(all), [channel, all]);
   useEffect(() => () => channel.comments(null), [channel]);
 
   // What a page shows is forgotten with it: another entry's comments are none of this one's.
   const setFound = comments?.setFound;
   useEffect(() => {
-    if (takes) return () => setFound?.([]);
+    if (takes) return () => setFound?.([], []);
   }, [setFound, takes]);
 
   const setOnStage = comments?.setOnStage;
@@ -128,7 +137,7 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const { comments: now, browsing: on } = latest.current;
-      if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey || event.code !== "KeyM" || !on || !now?.mayWrite || event.defaultPrevented) return;
+      if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey || writesLetter(event) || event.code !== "KeyM" || !on || !now?.mayWrite || event.defaultPrevented) return;
       event.preventDefault();
       now.begin(now.selection);
     };
@@ -138,26 +147,31 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
 
   if (comments === null) return null;
   const { draft, walk, opened } = comments;
-  const place = { frame: channel.element, rect: page && at !== null && at.id === chosen ? at.rect : null, waits: browsing && (loads === 0 || channel.has("comments")) };
-  const draftClose = () => comments.typed(DRAFT_ID) === "";
+  const place = { of: chosen ?? "", frame: channel.element, rect: page && at !== null && at.id === chosen ? at.rect : null, waits: browsing && (loads === 0 || channel.has("comments")) };
+  const draftClose = () => draft === null || comments.typed(draftKey(draft)) === "";
+  const leave = () => {
+    // A deleted comment takes no answer any more.
+    if (gone && chosen !== null) comments.type(chosen, "");
+    comments.close();
+  };
   return (
     <>
       {comments.selection !== null && !comments.joined && browsing && draft === null ? <CommentHere channel={channel} overBar={phone} /> : null}
       {draft !== null ? (
         <CommentPopover title={t("comments.new")} place={place} opened={opened} onStep={null} onClose={comments.close} closes={draftClose}>
-          <CommentComposer draft={draft} hasPage={page} />
+          <CommentComposer key={draftKey(draft)} draft={draft} hasPage={page} />
         </CommentPopover>
-      ) : chosen !== null && open !== null ? (
+      ) : chosen !== null ? (
         <CommentPopover
-          title={walk.at < 0 ? t("comments.thread") : t(walk.scope === "site" ? "comments.at.site" : "comments.at.page", { at: walk.at + 1, count: walk.comments.length })}
+          title={walk.at < 0 ? t("comments.thread") : t(walk.scope === "site" ? "comments.at.site" : "comments.at.page", { at: walk.at + 1, count: walk.count })}
           {...(walk.at < 0 ? {} : { hiddenTitle: t("comments.thread") })}
           place={place}
           opened={opened}
-          onStep={walk.comments.length > 1 ? comments.step : null}
-          onClose={comments.close}
-          closes={() => true}
+          onStep={walk.comments.length > (walk.at < 0 ? 0 : 1) ? comments.step : null}
+          onClose={leave}
+          closes={() => !gone || comments.typed(chosen) === ""}
         >
-          <CommentThread key={open.id} comment={open} marked={place.rect !== null} />
+          {open !== null ? <CommentThread key={open.id} comment={open} marked={place.rect !== null} /> : <CommentAbsent id={chosen} />}
         </CommentPopover>
       ) : null}
     </>
