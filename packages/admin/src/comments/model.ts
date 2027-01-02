@@ -24,6 +24,11 @@ export function startsTicked(comment: Comment): boolean {
 }
 
 /** Whether there is something left to fix. */
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Whether what a page named as an entry can be one: the page is a site's own, and one wrong id would be refused with all the others. */
+export const isEntryId = (id: string) => ID.test(id);
+
 export function mayBeFixed(comment: Comment): boolean {
   return comment.state === "open" && !comment.fixedIn;
 }

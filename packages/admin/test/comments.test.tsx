@@ -620,6 +620,35 @@ describe("what is read again", () => {
     expect(page.sets()[before]!.marks.map((m) => m.id)).toEqual([idOf(7)]);
   });
 
+  it("leaves out what the page names that can't be an entry", async () => {
+    const seed = [commentOf(7, article, "Here.", nora, new Date().toISOString()), commentOf(8, author, "New portrait.", nora, new Date().toISOString())];
+    const { page, host } = await shared(seed);
+    page.marks(null, [ids.article, "foo", "/nowhere", ids.ingrid], [idOf(7)]);
+    await waitFor(() => expect(page.told()!.marks.map((m) => m.id)).toEqual([idOf(7), idOf(8)]));
+    expect(host.calls.filter(listing).map((c) => asks(c)["entries"]).filter(Boolean).at(-1)).toEqual([ids.article, ids.ingrid]);
+  });
+
+  it("is read again for what happened during a first read", async () => {
+    const comments = commentsHost(many(1, () => article), { me: nora });
+    let go = () => {};
+    const waits = new Promise<void>((resolve) => (go = resolve));
+    const steps: TurnStep[] = [{ event: "ready", id: "1", data: { changed: false } }, hint("comment.created") as TurnStep, { wait: new Promise<void>(() => {}) }];
+    const host = hostWith({
+      answer: async (call) => {
+        if (call.path.endsWith("/v1/live")) return { status: 200, events: steps };
+        if (listing(call)) await waits;
+        return comments.handler(call);
+      },
+      operations: ["live.stream"],
+    });
+    await open(host);
+    const ofPage = () => host.calls.filter((c) => listing(c) && asks(c)["entries"] !== undefined).length;
+    await settled(ofPage);
+    expect(ofPage()).toBe(1);
+    await act(async () => go());
+    await waitFor(() => expect(ofPage()).toBe(2), { timeout: 4000 });
+  });
+
   it("counts every open comment on the tab, before and after the last page is read", async () => {
     const fixedIn = { changeset: null, title: null, state: null, owner: null, by: nora, agent: false, at: new Date().toISOString() };
     const comments = commentsHost(many(5, () => article).map((c, i) => ({ ...c, fixedIn: i < 2 ? fixedIn : null })), { me: nora, pageSize: 3 });

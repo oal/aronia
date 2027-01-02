@@ -52,6 +52,7 @@ describe("what a hint makes out of date", () => {
     expect(read(change("entry.deleted", at({ entry: CS })))).toEqual(["site", "page"]);
     expect(read(change("entry.published", at({ changeset: CS })))).toEqual(["page"]);
     expect([read(change("entry.draftSaved")), read(change("entry.draftSaved"), CS), read(change("entry.draftSaved", at({ changeset: CS })), CS)]).toEqual([["page"], [], ["page"]]);
+    for (const type of ["changeset.published", "changeset.abandoned", "changeset.entryRemoved"]) expect(read(change(type, at({ entry: null, changeset: CS })))).toEqual(["site", "page"]);
     for (const none of [change("entry.published", at({ entry: CS })), change("changeset.approved", at({ entry: null, changeset: CS })), { kind: "ready", changed: false } as LiveHint]) expect(read(none)).toEqual([]);
   });
 

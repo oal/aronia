@@ -55,7 +55,7 @@ public sealed record ListComments : IOperation<CommentList>, IValidatableOperati
     /// <summary>Only comments on this site's entries (and on shared entries, which belong to no site).</summary>
     public string? Site { get; init; }
 
-    /// <summary>Only comments on these entries, 1 to 200. One that isn't there, or isn't the caller's to read, is left out.</summary>
+    /// <summary>Only comments on these entries, 1 to 200. An id that isn't there, or isn't the caller's to read, is left out.</summary>
     [MaxItems(CommentLimits.Entries)]
     public IReadOnlyList<EntryRef>? Entries { get; init; }
 

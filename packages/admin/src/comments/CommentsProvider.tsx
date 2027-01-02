@@ -10,8 +10,9 @@ import { Toast, type ToastMessage } from "../components/Toast.js";
 import type { CommentSelection } from "../editor/preview/link.js";
 import { entryInPath, type EditorMode } from "../editor/search.js";
 import { useI18n } from "../i18n/i18n.js";
-import { anchorOf, draftKey, ENTRIES, mayBeFixed, onceEach, onPage, PAGE, readMarks, siteOrder, startsTicked, writeMarks, type Comment, type Draft } from "./model.js";
+import { anchorOf, draftKey, isEntryId, ENTRIES, mayBeFixed, onceEach, onPage, PAGE, readMarks, siteOrder, startsTicked, writeMarks, type Comment, type Draft } from "./model.js";
 import { useLiveComments } from "./live.js";
+import { useLivePoll } from "../live/poll.js";
 import { readPage } from "./read.js";
 import { keepTyped, readTyped } from "./typed.js";
 
@@ -123,6 +124,9 @@ function changedMap<T>(map: ReadonlyMap<string, T>, key: string, value: T | unde
   return next;
 }
 
+/** How often the comments are read again without a live stream. */
+const POLL_MS = 30_000;
+
 const NONE: readonly Comment[] = [];
 const NO_ENTRIES: readonly string[] = [];
 const sameFound = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
@@ -143,12 +147,14 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
   const mayResolve = access !== undefined && mayRun(access, "comments.resolve");
   const layer = changeset ? { changeset } : {};
 
+  const refetchInterval = useLivePoll(POLL_MS);
   const siteQuery = useInfiniteQuery({
     queryKey: ["comments", "site", site, changeset],
     enabled: available,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => api.call("comments.list", { limit: PAGE, ...(site ? { site } : {}), ...layer, ...(pageParam ? { cursor: pageParam } : {}) }),
     getNextPageParam: (last) => last.next,
+    refetchInterval,
     retry: false,
   });
   const entry = staged?.id ?? null;
@@ -159,7 +165,7 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     setEntries((now) => (sameFound(now, on) ? now : on));
   }, []);
   // The page's own entry first, and the others it names, at most as many as one call takes.
-  const shown = useMemo(() => (entry === null ? NO_ENTRIES : [entry, ...entries.filter((id) => id !== entry)].slice(0, ENTRIES)), [entry, entries]);
+  const shown = useMemo(() => (entry === null ? NO_ENTRIES : [entry, ...entries.filter((id) => id !== entry && isEntryId(id))].slice(0, ENTRIES)), [entry, entries]);
   const pageKey = ["comments", "page", changeset, entry] as const;
   const pageQuery = useQuery({
     queryKey: [...pageKey, ...shown.slice(1).sort()],
@@ -167,6 +173,7 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     queryFn: () => readPage((input) => api.call("comments.list", { ...input, ...layer }), shown),
     // What is read already stays while the page names more entries.
     placeholderData: (before, query) => (query !== undefined && pageKey.every((part, i) => query.queryKey[i] === part) ? before : undefined),
+    refetchInterval,
     retry: false,
   });
   const siteRead = useMemo(() => siteQuery.data?.pages.flatMap((page) => page.items) ?? NONE, [siteQuery.data]);
