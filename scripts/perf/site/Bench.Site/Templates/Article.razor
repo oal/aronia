@@ -1,0 +1,54 @@
+@inherits PageTemplate<Bench.Model.Article>
+@attribute [Include(nameof(Bench.Model.Article.Author))]
+
+<PageHead Title="@Entry.Heading" Description="@Entry.Summary" />
+<article>
+    <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
+    @if (Entry.Summary is not null)
+    {
+        <p class="summary" @attributes="Edit(a => a.Summary)">@Entry.Summary</p>
+    }
+    <p class="meta">
+        <time datetime="@Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</time>
+    </p>
+    @if (Entry.Author is not null)
+    {
+        <p class="author">@Entry.Author.Title</p>
+    }
+    @if (Entry.Hero is not null)
+    {
+        <figure>
+            <Picture Source="Entry.Hero" Preset="card" Sizes="100vw" />
+        </figure>
+    }
+    @if (Entry.Tags.Count > 0)
+    {
+        <ul class="tags">
+            @foreach (var tag in Entry.Tags)
+            {
+                <li>@tag.Title</li>
+            }
+        </ul>
+    }
+    <div class="body" @attributes="Edit(a => a.Body)">
+        <RichTextView Value="Entry.Body" Field="@nameof(Bench.Model.Article.Body)" />
+    </div>
+    @if (Entry.Sections.Count > 0)
+    {
+        <div class="sections">
+            <ComponentList Items="Entry.Sections" Field="@nameof(Bench.Model.Article.Sections)" />
+        </div>
+    }
+    @if (Entry.Related.Count > 0)
+    {
+        <aside class="related">
+            <h2>Related</h2>
+            <ul>
+                @foreach (var related in Entry.Related)
+                {
+                    <li><a href="@UrlOf(related)">@related.Title</a></li>
+                }
+            </ul>
+        </aside>
+    }
+</article>

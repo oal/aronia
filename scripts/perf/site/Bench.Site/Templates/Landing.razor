@@ -1,0 +1,30 @@
+@inherits PageTemplate<Bench.Model.Landing>
+
+<PageHead Title="@Entry.Heading" Description="@Entry.Summary" />
+<h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
+@if (Entry.Summary is not null)
+{
+    <p class="summary">@Entry.Summary</p>
+}
+<div class="body" @attributes="Edit(p => p.Body)">
+    <RichTextView Value="Entry.Body" Field="@nameof(Bench.Model.Landing.Body)" />
+</div>
+@if (Page!.Breadcrumbs.Count == 0)
+{
+    <section aria-labelledby="latest-heading">
+        <h2 id="latest-heading">Latest articles</h2>
+        <ul>
+            @foreach (var article in _articles)
+            {
+                <li><a href="@UrlOf(article)">@article.Entry.Heading</a></li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private IReadOnlyList<EntryRead<Bench.Model.Article>> _articles = [];
+
+    protected override async Task OnInitializedAsync() =>
+        _articles = await Site.Query<Bench.Model.Article>().OrderByDescending(a => a.PublishedOn).Take(3).ToListAsync();
+}

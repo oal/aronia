@@ -1,0 +1,13 @@
+@inject SiteRequest Request
+<!DOCTYPE html>
+<html lang="@Request.Locale">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <SiteHead />
+    <style>body { font-family: system-ui, sans-serif; margin: 2rem; } nav ul { display: inline; }</style>
+</head>
+<body>
+    <PageView DefaultLayout="typeof(MainLayout)" />
+</body>
+</html>

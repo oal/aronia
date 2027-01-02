@@ -1,0 +1,55 @@
+@inherits LayoutComponentBase
+@inject SiteRequest Request
+
+<header>
+    <a href="@(Request.Locale == "en" ? "/" : "/" + Request.Locale)">Bench site</a>
+    @if (Request.Page?.Breadcrumbs is { Count: > 0 } crumbs)
+    {
+        <nav class="breadcrumbs" aria-label="Breadcrumbs">
+            <ol>
+                @foreach (var crumb in crumbs)
+                {
+                    <li><a href="@Request.UrlOf(crumb)">@crumb.Title</a></li>
+                }
+            </ol>
+        </nav>
+    }
+    <nav aria-label="Main menu">
+        @foreach (var group in _main)
+        {
+            <section>
+                <h2>@group.Label</h2>
+                <ul>
+                    @foreach (var link in group.Children)
+                    {
+                        <li><a href="@link.Href">@link.Label</a></li>
+                    }
+                </ul>
+            </section>
+        }
+    </nav>
+</header>
+<main>
+    @Body
+</main>
+<footer>
+    <nav aria-label="Footer menu">
+        <ul>
+            @foreach (var link in _footer)
+            {
+                <li><a href="@link.Href">@link.Label</a></li>
+            }
+        </ul>
+    </nav>
+</footer>
+
+@code {
+    private IReadOnlyList<MenuLink> _main = [];
+    private IReadOnlyList<MenuLink> _footer = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _main = MenuLinks.Of(Request, await Request.Site.SingletonAsync<Menu>("main"));
+        _footer = MenuLinks.Of(Request, await Request.Site.SingletonAsync<Menu>("footer"));
+    }
+}

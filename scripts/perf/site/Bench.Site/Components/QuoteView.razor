@@ -1,0 +1,9 @@
+@inherits ComponentView<Quote>
+
+<blockquote>
+    <p @attributes="Edit(q => q.Text)">@Value.Text</p>
+    @if (Value.Attribution is not null)
+    {
+        <footer>@Value.Attribution</footer>
+    }
+</blockquote>

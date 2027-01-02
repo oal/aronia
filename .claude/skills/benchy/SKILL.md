@@ -9,8 +9,8 @@ benchy is a VM on the maintainer's private network with 2 cores of a 2015 Intel 
 here, runs `scripts/perf/perf.sh` there over SSH and brings the results back; its header has the options. What each action is:
 [docs/perf/actions.md](../../../docs/perf/actions.md).
 
-It takes about 25 minutes a release, so run it in the background. Never run two at once. Load on this machine doesn't matter once
-the build is done.
+It takes about 35 to 45 minutes a release (three rounds each of `small` and `vps`, about 4 minutes each, and one round of `vps-large`, 9 to 14
+minutes), so run it in the background. Never run two at once. Load on this machine doesn't matter once the build is done.
 
 ## Before a release
 
@@ -29,9 +29,14 @@ A commit after the measurement that changes only docs needs no new run. One that
 
 ## A branch, or a release that is out
 
-- `scripts/perf/release.sh --try <commit or branch>` compares it with the latest release measured and saves nothing in `docs/`. The results are in
-  `artifacts/perf/releases/results/try/`. To judge one change, try its base as well: the latest release may be many commits back.
-- `scripts/perf/release.sh 0.1.0-preview.4` measures a release from its tag. Features it lacks are left out, and shown as a dash.
+- `scripts/perf/release.sh --try <commit or branch>` compares it with the latest release measured on the same pinned site version and saves
+  nothing in `docs/`. The results are in `artifacts/perf/releases/results/try/`. To judge one change, try its base as well: the latest
+  release may be many commits back.
+- `scripts/perf/release.sh 0.1.0-preview.4` measures a release from its tag. Features it lacks are left out, and shown as a dash (SQLite
+  before preview.9, the Razor front end and its pages and previews before preview.4, `prefix` search before preview.6, the page cache
+  before preview.19).
+- `scripts/perf/release.sh --local --try <tag>` builds and runs here instead of on benchy. It checks the scripts; it is not a
+  measurement of a release.
 
 ## What counts as worse
 
@@ -40,13 +45,17 @@ A commit after the measurement that changes only docs needs no new run. One that
 - **Times and CPU on `vps`** stay within 6 % between runs of the same code, and are listed from 10 %. Believe them, after one more run (`--again`) if nothing else moved.
 - **Times and CPU on `small`** are mostly as steady, but single actions jump (a list took 31 ms in one run and 50 in the next), and are listed from 20 %.
   Believe one only when it is on the list in two runs, or when allocations moved with it.
-- **The sample site is each release's own.** When `git diff v<previous>..HEAD -- samples` changes its model or seed, that may be the whole reason: measure
-  HEAD without that change (`--try` on a commit that reverts it) before calling it slower.
+- **Times and CPU on `vps-large`** are listed from 20 %: it has one round, until three runs of one release show its real spread. Trust its
+  allocations and statements first.
+- **The pinned site is the same for every release.** `release.sh` replaces a tag's `scripts/perf/site` with today's, so a change in a
+  number comes from Aronia or the machine, not from a sample site. A change to the pinned site's content, model, templates or host
+  settings raises its version in `scripts/perf/site/pinned.json` and requires measuring every release again (`docs/perf/actions.md`,
+  "Keeping it pinned"). Never compare results of different site versions: `compare` refuses them.
 - **Small steps add up**: a few per cent a release never makes the list. Read the columns of `docs/perf/releases.md` downwards too, and say so when
   one has crept up over several releases. `scripts/perf/perf.sh compare <old>.json <new>.json` shows any two.
 - A new .NET or Postgres image on benchy moves every number at once. The script keeps the images it has; to update them, `docker pull` there, then
   measure the latest release again with `--again` before the next one.
-- A failed round in `small` or `vps` stops a release.
+- A failed round in `small` or `vps` stops a release; in `vps-large` one round is all there is, so a failure there fails the run too.
 
 ## When it doesn't run
 
