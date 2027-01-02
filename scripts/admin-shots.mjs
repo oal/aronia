@@ -279,6 +279,25 @@ const VIEWPORTS = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 };
 
+/**
+ * The editor's tips (docs/spec/13-admin.md#tips) as seen by everyone, in every page of this browser: they come and go by what a person has
+ * done before, and would be in the flows' pictures. `packages/admin/test/tips.test.tsx` has the tips themselves.
+ */
+export function withoutTips(browser) {
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const context = await newContext(options);
+    await context.addInitScript(() => {
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        return String(key).startsWith("aronia:tips:") ? '["publish","request","edit"]' : getItem.call(this, key);
+      };
+    });
+    return context;
+  };
+  return browser;
+}
+
 /** The admin's read of the model (schema.get). */
 const SCHEMA_READ = (url) => url.pathname === "/api/authoring/v1/schema";
 
@@ -5078,7 +5097,7 @@ if (standalone && process.argv[2] === "--ran") {
   const [pwDir, work] = process.argv.slice(2);
   const host = process.env.E2E_HOST ?? "http://localhost:5184";
   const { chromium } = await import(pathToFileURL(join(pwDir, "node_modules/playwright-core/index.mjs")).href);
-  const browser = await chromium.launch({ headless: true, args: ["--font-render-hinting=none"] });
+  const browser = withoutTips(await chromium.launch({ headless: true, args: ["--font-render-hinting=none"] }));
   try {
     const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
     const files = await tour({ browser, host, storageState: join(work, "state.json"), out: join(root, "artifacts/admin-shots/m16"), review: saved.review, open: saved.open });

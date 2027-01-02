@@ -163,6 +163,7 @@ export function WorkingInSwitch({ defaultOpen = false }: { defaultOpen?: boolean
       <MenuTrigger isOpen={open} onOpenChange={setOpen}>
         <AriaButton
           className="working-button"
+          data-tip="request"
           data-testid="working-in"
           data-layer={changeset ? "changeset" : "shared"}
           data-changeset={changeset ?? undefined}

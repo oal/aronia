@@ -117,6 +117,8 @@ interface Places {
   strip: HTMLElement;
   /** An asset's file, large, while it has the stage: its field draws it there (`FileStageContext`). */
   file: HTMLElement;
+  /** A tip about the bar, right on it: under the text's tools, so it touches the button it is about. */
+  tip: HTMLElement;
   /** What an earlier version draws into while it has the stage (`EditorChrome.covered`). */
   cover: HTMLElement;
 }
@@ -220,6 +222,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const [drawerHead, setDrawerHead] = useState<HTMLElement | null>(null);
   const [drawerPanels, setDrawerPanels] = useState<HTMLElement | null>(null);
   const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const [tipSlot, setTipSlot] = useState<HTMLElement | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const [stripScrolls, setStripScrolls] = useState(false);
   // A strip that scrolls is reached by the keyboard, as WCAG 2.1.1 asks of a scrollable region.
@@ -294,11 +297,11 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
 
   const value = useMemo(
     (): EditorFrame | null =>
-      heading && drawerHead && drawerPanels && strip && file && cover
-        ? { heading, form, drawerHead, drawerPanels, strip, file, cover, channel, stage, paned: paneMade, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
+      heading && drawerHead && drawerPanels && strip && tipSlot && file && cover
+        ? { heading, form, drawerHead, drawerPanels, strip, tip: tipSlot, file, cover, channel, stage, paned: paneMade, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
         : null,
     // The drawer's state is a new object each time: compared by what it says.
-    [heading, form, drawerHead, drawerPanels, strip, file, cover, channel, stage, paneMade, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
+    [heading, form, drawerHead, drawerPanels, strip, tipSlot, file, cover, channel, stage, paneMade, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
   );
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
@@ -359,6 +362,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
           <div className="editor-slot" ref={setStrip} />
         </div>
         {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={stage === "file" ? null : !page ? "text" : pageShows ? "page" : null} /> : null}
+        <div className="editor-slot" ref={setTipSlot} />
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
           {announcement}
         </div>
