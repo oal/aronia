@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Label, Radio, RadioGroup } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
+import type { MadeEntry } from "@aronia-cms/admin-extensions";
 import { mayRun, useAccess, useAccessIn, useApp, useSite } from "../app.js";
 import { describeAdding } from "../api.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -235,10 +236,13 @@ export function CreateStep({
   reference,
   languages,
   onBusy,
+  onMade,
 }: {
   types: readonly TypeDef[];
   /** `changeset`: where it was made, and the languages that couldn't be added after it. */
   onCreated: (entry: Entry, type: TypeDef, changeset: string | null, missingLanguages: readonly string[]) => void;
+  /** Told as entries.create answers, before the entry is read. */
+  onMade?: ((made: MadeEntry) => void) | undefined;
   onBack: () => void;
   /** Where to create when no form is open. */
   scope?: CreateScope | undefined;
@@ -400,6 +404,7 @@ export function CreateStep({
         created = { id: answer.entry.id, locale: answer.entry.locale, type, changeset, missingLanguages };
         setMade(created);
         noteCreated(created.id);
+        onMade?.({ id: created.id, type: created.type.key, locale: created.locale, changeset: created.changeset });
       }
       // The form reads the entry as the editor would (its draft in the layer, with leases and conflicts).
       const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: created.changeset });

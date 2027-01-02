@@ -25,6 +25,13 @@ export function useSiteLocale(): string | null {
   return sites.find((s) => s.id === site)?.defaultLocale ?? null;
 }
 
+/** A locale's name where it isn't the site's own, so what isn't in the usual language says so and the rest stays short. */
+export function useOtherLanguage(site: string | null): (locale: string | null) => string | null {
+  const { languageName } = useI18n();
+  const usual = useSite().sites.find((s) => s.id === site)?.defaultLocale;
+  return (locale) => (locale === null || usual === undefined || locale === usual ? null : languageName(locale));
+}
+
 /**
  * The types whose entries may be shared (belong to no site), as the core lists them: access.mine's `unsited`. Under All
  * sites these are the only types Content lists.

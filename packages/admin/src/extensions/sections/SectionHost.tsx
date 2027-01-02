@@ -18,6 +18,7 @@ import type { AdminExtensionConfig } from "../../config.js";
 import { useExtension } from "../loader.js";
 import { ADMIN_EXTENSIONS_API_VERSION } from "../version.js";
 import { LeaveRequestContext, SectionNameContext, SectionNavigateContext, SectionPathContext, type LeaveRequest } from "./context.js";
+import { CreateDialogs } from "./CreateDialogs.js";
 import { sectionSplat } from "./path.js";
 import { searchFromText } from "./search.js";
 import { SectionLoading } from "./SectionLoading.js";
@@ -275,9 +276,11 @@ function SectionHost({
         <SectionPathContext.Provider value={decodedPath}>
           <LeaveRequestContext.Provider value={{ request: leaveRequest, setRequest: setLeaveRequest }}>
             <SectionErrorBoundary onError={onThrow}>
-              <div ref={sectionRef} data-testid="section-root">
-                <Page path={decodedPath} search={search} />
-              </div>
+              <CreateDialogs>
+                <div ref={sectionRef} data-testid="section-root">
+                  <Page path={decodedPath} search={search} />
+                </div>
+              </CreateDialogs>
             </SectionErrorBoundary>
             <LeaveQuestion
               isOpen={leaveRequest !== null}

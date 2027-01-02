@@ -979,10 +979,9 @@ operations.
 - **Elsewhere**: Today shows the first four findings, under All sites from each site in turn; the editor's Details tab
   has the page's numbers, publishes marked on the chart; unpublishing or deleting says how much it was read and fetched
   in the last 28 days.
-- **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
-  layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
+- **Actions** open the admin's own dialogs: Create a page with the title filled in, Create redirect with the address.
 - **A redirect's form** is the model's own: status takes 410 (gone) with no target, and labels and help come from the
-  model (the built-in `Redirect` type's are English, translated in a site's `Labels.nb.resx`).
+  model.
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
@@ -1004,6 +1003,7 @@ An admin extension is a package's, or the host's own, script in the admin ([ADR 
 - **It speaks the admin's language** with its own texts, English where it has no other.
 - **A section of its own** is at `/admin/{extension}`, declared in `.Section(...)` with a title per UI language (English required), an icon and operations (`ShownFor`); a bad or duplicate declaration, or an admin address, stops the host at startup. It is in the panel's foot before Statistics, Find and the trail for those with one of its operations. Its component gets decoded `path` segments and `search` as text (`?page=2` is "2"); unknown or hidden sections are not found. No fallback: while it loads (max 10 s) its title is the focused heading, then the extension's unless focus moved; a missing script after an upgrade reloads once per build, else a failure page offers Reload; another API version gets one without it; a throw in drawing or an effect gets one and the admin goes on. The reason is only in the console. It asks before leaving unsaved work and on tab close, not for search changes.
 - **A section can follow the person's choices**: the site, which it can also choose, and where edits go. It asks for the layer before each write and, as its bar has no switch, says where its changes go.
+- **A section can open the admin's dialogs for a new entry or redirect** with values filled in. The admin says whether the person may, picks the layer, writes a path that was counted decoded as a redirect's `from`, and opens what was made.
 - **A count tells an extension to read content again**, never what changed. Typing doesn't count. After a write of its own a section has the admin read again.
 
 ## Permissions in the admin

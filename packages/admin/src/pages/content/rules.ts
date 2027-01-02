@@ -4,6 +4,11 @@
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { allowedIn, type FormModel, type TypeDef } from "../../model/form.js";
 
+/** The model's redirect type, when it has one. */
+export function redirectType(model: FormModel): TypeDef | null {
+  return [...model.types.values()].find((type) => type.redirects === true) ?? null;
+}
+
 /** Whether a page of `child` may go under a page of `parent` (null: the site's top level), as the manifest's tree rules say. */
 export function canPlace(model: FormModel, child: string, parent: string | null): boolean {
   const c = model.types.get(child);

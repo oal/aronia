@@ -10801,6 +10801,44 @@ export default defineExtension({ section: { component: Changes } });
   await count.context.close();
   ok("publishing an entry raises the change count in an open section");
 
+  // 13. A section opens the admin's New redirect dialog with a page suggested, and the address counted decoded is written
+  // encoded as the redirect's `from`.
+  const createScript = `
+import { createElement as h } from "react";
+import { defineExtension, DocumentPage, useNewRedirect } from "@aronia-cms/admin-extensions";
+const suggestion = { id: ${JSON.stringify(entry)}, type: "landingPage", title: "The workshop", note: "Closest page preselected." };
+function CreateRedirect() {
+  const newRedirect = useNewRedirect();
+  return h(DocumentPage, { title: "Missing pages" },
+    h("p", null, "Addresses people asked for that lead nowhere."),
+    newRedirect === null ? null : h("button", {
+      type: "button",
+      "data-testid": "open-redirect",
+      onClick: () => void newRedirect({ path: "/a?b%", locale: "en", suggestion }),
+    }, "Create redirect"),
+  );
+}
+export default defineExtension({ section: { component: CreateRedirect } });
+`;
+  const creating = await open({ storageState });
+  await creating.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: createScript }));
+  await creating.page.goto(`${host}/admin/opening-hours`);
+  await creating.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Missing pages" }).waitFor({ timeout: 15_000 });
+  await creating.page.getByTestId("open-redirect").click();
+  const redirectDialog = creating.page.getByTestId("redirect-dialog");
+  await redirectDialog.waitFor({ timeout: 15_000 }).catch(async () => fail(`the New redirect dialog didn't open: ${await creating.page.locator("main").innerText().catch(() => "")}`));
+  if ((await redirectDialog.getByTestId("redirect-from").textContent()) !== "/a?b%") fail(`the dialog shows ${await redirectDialog.getByTestId("redirect-from").textContent()} as from`);
+  if (!((await redirectDialog.getByTestId("redirect-to").textContent()) ?? "").includes("The workshop")) fail(`the suggested page isn't shown: ${await redirectDialog.innerText()}`);
+  await check(creating.page, creating.errors, "a new redirect from an extension's section (en, light, desktop)", { strict: true });
+  await shoot(creating.page, "create-redirect-en-light-desktop");
+  await redirectDialog.getByRole("button", { name: "Create redirect" }).click();
+  await until("the New redirect dialog didn't open the made redirect", async () => /\/admin\/entries\/[^/?]+/.test(creating.page.url()), 80);
+  const redirectId = new URL(creating.page.url()).pathname.split("/").pop();
+  const madeRedirect = await asDev("GET", `entries/${redirectId}`);
+  if (madeRedirect?.fields?.from !== "/a%3Fb%") fail(`the redirect's from is ${JSON.stringify(madeRedirect?.fields?.from)}, not /a%3Fb%`);
+  await creating.context.close();
+  ok("an extension's section made a redirect through the admin's dialog, with the counted address written encoded as from");
+
   return written;
 }
 

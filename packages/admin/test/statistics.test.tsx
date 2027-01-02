@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axisTop } from "../src/components/Charts.js";
+import { writtenPath } from "../src/model/redirects.js";
 import { changeOf, countedBefore, groupFindings, readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type Finding } from "../src/model/statistics.js";
-import { writtenPath } from "../src/pages/statistics/RedirectDialog.js";
 import { ids, libraryHost } from "../testing/fixtures.js";
 import { statisticsHost, type StatisticsOptions } from "../testing/statisticsFixtures.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type Answer, type Call, type FakeHost, type Handler, type Json } from "./harness.js";
@@ -254,6 +254,40 @@ describe("the redirect dialog", () => {
   it("writes a counted address as a URL has it, so the redirect is from that one", () => {
     const { written } = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/statistics/text.json"), "utf8")) as { written: { counted: string; written: string }[] };
     expect(written.map((c) => writtenPath(c.counted))).toEqual(written.map((c) => c.written));
+  });
+
+  it("encodes %, ?, # and * through the dialog, so the redirect is from the address counted", async () => {
+    const counted = "/a?b#c*%41";
+    const { host } = open("/statistics/missing", {}, (inner) => (call) => {
+      const url = new URL(call.path, "https://cms.example.com");
+      if (url.pathname === `${BASE}/entries` && call.method === "POST") {
+        return { status: 201, body: { entry: { id: ids.board, type: "redirect", locale: null, sys: {}, fields: {} }, draft: null, changes: [], sideEffects: [], warnings: [] } };
+      }
+      if (url.pathname === `${BASE}/statistics/missing`) {
+        return {
+          status: 200,
+          body: {
+            site: "main",
+            from: "2026-11-02",
+            to: "2026-11-29",
+            items: [{ path: counted, locale: "en", requests: 3, bots: [], resolves: false }],
+            other: { requests: 0 },
+            cursor: null,
+          },
+        };
+      }
+      return inner(call);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: `Create redirect: ${counted}` }));
+    const dialog = await screen.findByTestId("redirect-dialog");
+    expect(within(dialog).getByTestId("redirect-from").textContent).toBe(counted);
+    fireEvent.click(within(dialog).getByTestId("redirect-choose"));
+    fireEvent.click(await within(await screen.findByTestId("entry-picker")).findByText("Garden talk in April"));
+    await waitFor(() => expect(within(dialog).getByTestId("redirect-to").textContent).toContain("Garden talk in April"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create redirect" }));
+    await waitFor(() => expect(host.calls.some((c) => c.method === "POST" && c.path === `${BASE}/entries`)).toBe(true));
+    const create = host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/entries`);
+    expect((create?.body as { fields: { from: string } }).fields.from).toBe("/a%3Fb%23c%2A%2541");
   });
 
   it("asks for a page when the core suggests none, and shows its refusal", async () => {

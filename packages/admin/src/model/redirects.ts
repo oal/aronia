@@ -51,3 +51,18 @@ export function pathOfAddress(text: string): string {
 export function redirectsOn(check: AddressCheck): number {
   return check.steps.filter((s) => s.redirect?.location != null).length;
 }
+
+/**
+ * A counted address as a redirect's `from`, which is read as written in a URL: the path is counted decoded, so a `?` or `#` in it
+ * is a character, and a `%` too, but in one that couldn't be decoded, which is counted as it was asked for. A `*` is one too (a
+ * redirect from `/a/*` would be from everything below), and white space at the end is encoded, or the field would lose it.
+ */
+export function writtenPath(path: string): string {
+  let decoded = true;
+  try {
+    decodeURIComponent(path);
+  } catch {
+    decoded = false;
+  }
+  return (decoded ? path.replaceAll("%", "%25") : path).replaceAll("?", "%3F").replaceAll("#", "%23").replaceAll("*", "%2A").replace(/\s+$/u, encodeURIComponent);
+}

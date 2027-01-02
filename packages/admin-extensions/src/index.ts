@@ -3,10 +3,12 @@
 // their types and using one throws a clear error.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { AdminActor, ActorLike, BadgeProps, DialogProps, DocumentPageProps, DocumentPartProps, DrawerProps, DryRun, EmptyDocumentProps, Formats, IconProps, LoadingProps, ProblemNoticeProps, SectionTabsProps, SiteNameProps, TextAreaFieldProps, ToastProps } from "./components.js";
+import type { OpenNewEntry, OpenNewRedirect } from "./create.js";
 import type { AdminExtension, ButtonProps, CheckboxFieldProps, ChosenSite, EntryLinkProps, FieldProblemsProps, LeaveQuestionTexts, MessageCatalogs, NoticeProps, SectionLinkProps, SectionNavigate, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate, WorkingIn } from "./types.js";
 
 export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 export type { AdminExtensionsApiVersion } from "./version.js";
+export type { MadeEntry, NewEntryValues, NewRedirectValues, OpenNewEntry, OpenNewRedirect } from "./create.js";
 export type {
   AdminExtension,
   AuthoringClient,
@@ -214,6 +216,16 @@ export function useRefreshAdmin(): (changeset: string | null) => void {
 /** A link to an entry's page in the admin. */
 export function EntryLink(_props: EntryLinkProps): never {
   outside("EntryLink");
+}
+
+/** Makes an entry of one of these types (`"pages"`: every type with a page) in the chosen site. Null where the person can't, and until that is known. Only in a section. */
+export function useNewEntry(_types: "pages" | readonly string[]): OpenNewEntry | null {
+  outside("useNewEntry");
+}
+
+/** The same for a redirect. Null too where the model has no redirect type. */
+export function useNewRedirect(): OpenNewRedirect | null {
+  outside("useNewRedirect");
 }
 
 /** Asks in the admin's dialog before unsaved work is left, and on closing the tab. */

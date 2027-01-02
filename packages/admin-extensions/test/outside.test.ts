@@ -40,6 +40,8 @@ import {
   useLeaveQuestion,
   useMe,
   useMessages,
+  useNewEntry,
+  useNewRedirect,
   useRefreshAdmin,
   useSectionNavigate,
   useWorkingIn,
@@ -85,6 +87,9 @@ describe("the public package outside the admin", () => {
     expect(() => useChangeCount()).toThrow(outside);
     expect(() => useRefreshAdmin()).toThrow(outside);
     expect(() => EntryLink({ id: "e-1", children: "E" })).toThrow(outside);
+    expect(() => useNewEntry("pages")).toThrow(outside);
+    expect(() => useNewEntry(["article"])).toThrow(outside);
+    expect(() => useNewRedirect()).toThrow(outside);
     expect(() => useLeaveQuestion(true, { title: "Leave?", text: "Unsaved", stay: "Stay", leave: "Leave" })).toThrow(outside);
     expect(() => useMe()).toThrow(outside);
     expect(() => useActorName()).toThrow(outside);
@@ -105,5 +110,7 @@ describe("the public package outside the admin", () => {
     expect(() => useMessages({ en: {} })).toThrow(/^useMessages:/);
     expect(() => Dialog({ title: "Title", onClose: () => undefined })).toThrow(/^Dialog:/);
     expect(() => useFormats()).toThrow(/^useFormats:/);
+    expect(() => useNewEntry("pages")).toThrow(/^useNewEntry:/);
+    expect(() => useNewRedirect()).toThrow(/^useNewRedirect:/);
   });
 });

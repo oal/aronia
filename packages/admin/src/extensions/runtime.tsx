@@ -182,3 +182,5 @@ export { useChangeCount } from "../components/refresh.js";
 export { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "./sections/runtime.js";
 // The person's choices in the tab: the site, where edits go, and reading again (extensions/sections/choices.ts).
 export { useChosenSite, useRefreshAdmin, useWorkingIn } from "./sections/choices.js";
+// The admin's create dialogs (extensions/sections/create.ts).
+export { useNewEntry, useNewRedirect } from "./sections/create.js";
