@@ -1,6 +1,11 @@
-// Stories for the extension API's hooks: the person, actor names, formats and messages with plurals.
+// Stories for the extension API's hooks: the person, actor names, formats, messages with plurals, and the tab's
+// chosen site, layer and change count.
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { libraryHost } from "../../../testing/fixtures.js";
+import { useState } from "react";
+import { changesets, libraryHost } from "../../../testing/fixtures.js";
+import { useChangeCount } from "../../components/refresh.js";
+import { SectionNameContext } from "../sections/context.js";
+import { useChosenSite, useRefreshAdmin, useWorkingIn } from "../sections/choices.js";
 import { useMessages } from "../runtime.js";
 import { useActorName, useFormats, useMe } from "./hooks.js";
 
@@ -46,6 +51,55 @@ function Show() {
   );
 }
 
+function InASectionHooks() {
+  const chosen = useChosenSite();
+  const working = useWorkingIn();
+  const count = useChangeCount();
+  const refresh = useRefreshAdmin();
+  const [layer, setLayer] = useState<string | null>(null);
+  return (
+    <div className="story-pad story-stack">
+      <h2 className="section-title">In a section</h2>
+      <dl className="story-labels">
+        <dt>Ready</dt>
+        <dd data-testid="hook-ready">{chosen.ready ? "yes" : "…"}</dd>
+        <dt>Sites</dt>
+        <dd data-testid="hook-sites">{chosen.sites.length === 0 ? "none" : chosen.sites.map((site) => `${site.label} (${site.id})`).join(" · ")}</dd>
+        <dt>Chosen site</dt>
+        <dd data-testid="hook-site">{chosen.ready ? (chosen.allSites ? "All sites" : (chosen.site ?? "none")) : "…"}</dd>
+        <dt>Changeset</dt>
+        <dd data-testid="hook-changeset">{working.changeset ?? "Shared draft"}</dd>
+        <dt>Layer for a new entry</dt>
+        <dd data-testid="hook-layer">{working.layerShown(null) ?? "Shared draft"}</dd>
+        <dt>Change count</dt>
+        <dd data-testid="hook-count">{count}</dd>
+      </dl>
+      <div className="buttons">
+        {chosen.sites.map((site) => (
+          <button key={site.id} type="button" onClick={() => chosen.choose(site.id)}>
+            Choose {site.label}
+          </button>
+        ))}
+        <button type="button" onClick={() => void working.layerFor(null).then((next) => setLayer(next ?? "Shared draft"))}>
+          Ask for the layer
+        </button>
+        <button type="button" onClick={() => refresh(working.changeset)}>
+          Refresh the admin
+        </button>
+      </div>
+      <p data-testid="hook-layer-asked">{layer === null ? "" : `Layer for a new entry: ${layer}`}</p>
+    </div>
+  );
+}
+
+function InASectionShow() {
+  return (
+    <SectionNameContext.Provider value="opening-hours">
+      <InASectionHooks />
+    </SectionNameContext.Provider>
+  );
+}
+
 const meta = {
   title: "Extensions/Hooks",
   component: Show,
@@ -57,3 +111,9 @@ type Story = StoryObj<typeof meta>;
 
 /** The person, actor names, formats and plural messages. */
 export const HooksStory: Story = {};
+
+/** The sites, the chosen site, the layer and the change count, as a section reads them. */
+export const InASection: Story = {
+  render: () => <InASectionShow />,
+  parameters: { fakeHost: libraryHost({ twoSites: true }), site: "events", workingIn: changesets.april },
+};

@@ -3,7 +3,7 @@
 // their types and using one throws a clear error.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { AdminActor, ActorLike, BadgeProps, DialogProps, DocumentPageProps, DocumentPartProps, DrawerProps, DryRun, EmptyDocumentProps, Formats, IconProps, LoadingProps, ProblemNoticeProps, SectionTabsProps, SiteNameProps, TextAreaFieldProps, ToastProps } from "./components.js";
-import type { AdminExtension, ButtonProps, CheckboxFieldProps, EntryLinkProps, FieldProblemsProps, LeaveQuestionTexts, MessageCatalogs, NoticeProps, SectionLinkProps, SectionNavigate, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate } from "./types.js";
+import type { AdminExtension, ButtonProps, CheckboxFieldProps, ChosenSite, EntryLinkProps, FieldProblemsProps, LeaveQuestionTexts, MessageCatalogs, NoticeProps, SectionLinkProps, SectionNavigate, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate, WorkingIn } from "./types.js";
 
 export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 export type { AdminExtensionsApiVersion } from "./version.js";
@@ -12,6 +12,7 @@ export type {
   AuthoringClient,
   ButtonProps,
   CheckboxFieldProps,
+  ChosenSite,
   EditorField,
   EditorProblem,
   EditorProps,
@@ -32,9 +33,11 @@ export type {
   SectionTarget,
   SelectFieldProps,
   SelectOption,
+  SiteOption,
   TextInputFieldProps,
   TimeFieldProps,
   Translate,
+  WorkingIn,
 } from "./types.js";
 export type {
   ActorLike,
@@ -186,6 +189,26 @@ export function SectionLink(_props: SectionLinkProps): never {
 /** Goes to a path and search inside the extension's own section. */
 export function useSectionNavigate(): SectionNavigate {
   outside("useSectionNavigate");
+}
+
+/** The chosen site. Only in a section. */
+export function useChosenSite(): ChosenSite {
+  outside("useChosenSite");
+}
+
+/** Where the person's edits go. Only in a section. */
+export function useWorkingIn(): WorkingIn {
+  outside("useWorkingIn");
+}
+
+/** A number that goes up when content, a changeset or what is published may have changed. In sections and field editors. */
+export function useChangeCount(): number {
+  outside("useChangeCount");
+}
+
+/** Has the admin read again what shows content, after the section wrote some to this layer. It raises the count: never call it because that went up. Only in a section. */
+export function useRefreshAdmin(): (changeset: string | null) => void {
+  outside("useRefreshAdmin");
 }
 
 /** A link to an entry's page in the admin. */

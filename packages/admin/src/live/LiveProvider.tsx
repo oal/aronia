@@ -3,7 +3,7 @@
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { mayRun, useAccess, useApp, useSessionInfo } from "../app.js";
-import { refreshAfterChange } from "../components/refresh.js";
+import { isChangeCount, refreshAfterChange } from "../components/refresh.js";
 import { connect, type LiveState } from "./connection.js";
 import type { LiveHint } from "./events.js";
 import { staleAfter } from "./invalidate.js";
@@ -81,7 +81,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     const readLists = () => {
       timer = undefined;
       last = Date.now();
-      for (const queryKey of waiting.values()) void client.invalidateQueries({ queryKey });
+      for (const queryKey of waiting.values()) void client.invalidateQueries({ queryKey, predicate: (query) => !isChangeCount(query) });
       waiting.clear();
     };
     const forget = hints.listen((collected) => {

@@ -286,8 +286,13 @@ Focus moves into the dialog or drawer when it opens and goes back to what opened
 - `useAdminLanguage()` is the UI language's code, such as `en` or `nb`.
 - `useFormats()` gives `dateTime`, `relative`, `day`, `number` and `languageName`, all in the admin's UI language. `dateTime` is medium length, `relative` takes an optional `now`, `day` is a UTC day short or long, and `languageName` names a language such as `nb`.
 - `useMessages(messages)` gives `t(key, params)`. Numbers in `params` are written in the admin's language. A text missing in the language shows in English. A plural taken from English uses English's plural rules. A key missing in English is a type error. Keys chosen at run time need a literal type, such as `"open" | "closed"`, not `string`.
-- `SectionLink` links to a `path` and `search` inside the same section, with optional `variant`, `size`, `icon` and `tip`. `useSectionNavigate()` returns `(path, search) => void` for the same move. `EntryLink` opens an entry page, with an optional `locale`, `changeset`, `variant`, `size`, `icon` and `tip`.
+- `SectionLink` links to a `path` and `search` inside the same section, with optional `variant`, `size`, `icon` and `tip`. `useSectionNavigate()` returns `(path, search, options?) => void` for the same move; `options.replace` takes the place of the current address in the browser's history (`go(path, rest, { replace: true })`). An older admin ignores `replace` and adds a step. `EntryLink` opens an entry page, with an optional `locale`, `changeset`, `variant`, `size`, `icon` and `tip`.
 - `useLeaveQuestion(unsaved, texts)` asks before leaving unsaved work, as described above.
+- `useChosenSite()` returns the site switcher's choice in this tab, only in a section: `{ ready, site, allSites, sites, choose }`. `ready` is false until the sites, the person's access and the choice are known: read nothing until then. `site` is the one site to work in, and is null under All sites, while not ready, when the chosen site isn't one the person reads, and when there is no site. With `site` null and `sites` not empty, let the person choose one. `allSites` says All sites is chosen. `sites` lists the sites the person reads, in the host's order and labelled in the admin's language; it is empty while not ready. `choose(id)` chooses one of `sites` for the whole admin in this tab; any other id does nothing and writes a `console.error`. All sites is chosen in the switcher only. Changing the site neither remounts nor redirects the section, so compare the site and drop what belonged to the old one yourself. With the effect below, a click that both chooses a site and navigates loses its own address. Set `before.current` to the new site in the click first.
+- `useWorkingIn()` returns where the person's edits go, only in a section: `{ changeset, layerShown, layerFor }`. `changeset` is the changeset the tab works in, or null for the shared draft: use it for reading and for `EntryLink`, not for writing. `layerShown(entry)` gives the layer a write on an entry (`null` for a new one) would go to by what was read last, for words shown before the write. `layerFor(entry)` asks right before each write and resolves to a changeset's id or null for the shared draft; it rejects when the changeset can't be read, and then write nothing and show the problem. Never decide yourself whether a changeset is open or was sent for approval, whether an entry may join it, or whether the person may write: pass what `layerFor` gave, as `layer ? { changeset: layer } : { target: "shared" }`, and show the core's refusal. With a dry run, ask before it and again before the real call; if the answers differ, start again. The section's bar has no "Edits go to" switch, so the section says where its changes go.
+- `useChangeCount()` returns a number that goes up when content, a changeset or what is published may have changed. It works in sections and field editors. Use it as an effect's dependency or beside kept data: with React Query, read or invalidate your queries when it changes; without React Query, keep the count beside the data you keep and read again when it differs. It starts at 0 with each page load, so never store it in the browser. Typing doesn't count. Without the live stream, colleagues' changes, library uploads and a new, empty changeset don't raise the count: read on a timer or on focus too. After a write of its own, a section can call `useRefreshAdmin()` to have the admin read again.
+- `useRefreshAdmin()` returns `(changeset: string | null) => void`, only in a section. Call it after the section wrote content, with the layer it wrote to (a changeset's id, or null for the shared draft), to make the admin read what shows content again. It raises the count too, so the section's other parts read again. Never call it because the count went up.
+- An import an older admin lacks fails the whole extension: the browser refuses the import, the section gets the failure page, field editors give way to the built-in ones, and the console names the export. Build against the oldest Aronia you support.
 - `dryRun(api, operation, input, options?)` runs a typed call as a dry run and returns `{ result, token }`.
 - `confirmed(token, options?)` gives the real call's options with the dry run's `confirmToken` when there was one.
 - `dryRunOutdated(error)` says whether a confirmed call was refused because its dry run was out of date (`badConfirmToken`, `approvalStale` or `contentChanged`).
@@ -300,6 +305,28 @@ import { isSignInRequired } from "@aronia-cms/admin-extensions";
 // Pass this as a React Query client's retry option.
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   return !isSignInRequired(error) && failureCount < 1;
+}
+```
+
+This example drops `entry` from the address, replacing the current history entry, when the site changes:
+
+```tsx
+import { useEffect, useRef } from "react";
+import { useChosenSite, useSectionNavigate, type SectionProps } from "@aronia-cms/admin-extensions";
+
+export function HoursSection({ path, search }: SectionProps) {
+  const { site } = useChosenSite();
+  const go = useSectionNavigate();
+  const before = useRef<string | null>(null);
+  useEffect(() => {
+    if (site === null) return; // All sites: the last site is kept, to compare with the next
+    const was = before.current;
+    before.current = site;
+    if (was === null || was === site) return;
+    const { entry, ...rest } = search;
+    if (entry !== undefined) go(path, rest, { replace: true });
+  }, [site, path, search, go]);
+  return <p>{site ?? "All sites"}</p>;
 }
 ```
 
@@ -351,7 +378,7 @@ The form is chosen by `Intl.PluralRules` in the language of the catalog the text
 
 ## Types
 
-The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
+The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
 
 ## Styling
 

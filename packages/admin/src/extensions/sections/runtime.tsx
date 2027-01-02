@@ -6,7 +6,7 @@ import { Link, useBlocker, useNavigate, useRouter, useRouterState } from "@tanst
 import { Focusable, Tooltip, TooltipTrigger } from "react-aria-components";
 import type { EntryLinkProps, LeaveQuestionTexts, SectionLinkProps, SectionNavigate } from "@aronia-cms/admin-extensions";
 import { Icon as AdminIcon, type IconName } from "../../components/icons.js";
-import { LeaveRequestContext, SectionNameContext, SectionNavigateContext, SectionPathContext } from "./context.js";
+import { LeaveRequestContext, SectionNavigateContext, SectionPathContext, useSectionName } from "./context.js";
 import { sectionSplat } from "./path.js";
 import { searchFromText } from "./search.js";
 
@@ -39,12 +39,6 @@ export function useSectionPath(section: string): readonly string[] {
   const inContext = useContext(SectionPathContext);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   return inContext ?? sectionPathOf(section, pathname);
-}
-
-function useSectionName(caller: string): string {
-  const name = useContext(SectionNameContext);
-  if (name.length === 0) throw new Error(`${caller} can only be used inside an admin section.`);
-  return name;
 }
 
 /** The classes of a link that looks like a button when it has a variant. */
