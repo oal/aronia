@@ -643,7 +643,7 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         long? seen = since is null ? null
             : long.TryParse(since, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var at) ? at
             : throw StackEvents.BadCursor();
-        var position = (await ListAsync("SELECT position FROM events WHERE (changeset_id IS NULL OR changeset_id IN (SELECT value FROM json_each($1))) AND type <> 'operation.refused' ORDER BY position DESC LIMIT 1",
+        var position = (await ListAsync("SELECT position FROM events WHERE (changeset_id IS NULL OR changeset_id IN (SELECT value FROM json_each($1))) AND type <> 'operation.refused' AND type NOT LIKE 'comment.%' ORDER BY position DESC LIMIT 1",
             r => r.GetInt64(0), ct, Sql.UuidArray(changesets)).ConfigureAwait(false)).FirstOrDefault();
         var cursor = position.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return new StackEvents(position, cursor, position > seen, cursor);

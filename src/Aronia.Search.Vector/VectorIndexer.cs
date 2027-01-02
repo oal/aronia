@@ -106,7 +106,7 @@ public sealed partial class VectorIndexer
             var ids = new HashSet<Guid>();
             foreach (var logged in batch.Events)
             {
-                if (logged.Event.EntryId is { } id)
+                if (logged.Event.EntryId is { } id && !EventTypes.IsComment(logged.Event.Type))
                 {
                     ids.Add(id);
                 }

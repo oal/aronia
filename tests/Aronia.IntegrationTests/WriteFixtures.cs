@@ -92,6 +92,9 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         return id;
     }
 
+    private async Task<string> CommentAsync() =>
+        (string)(await host.Authoring.PostJson("comments", new JsonObject { ["entry"] = await PageAsync(), ["body"] = "Shorter, please." })).Expect(HttpStatusCode.Created).Json["id"]!;
+
     private async Task<string> WebhookAsync(string kind = "revalidate") =>
         (string)(await host.Authoring.PostJson("webhooks", new JsonObject
         {
@@ -308,6 +311,17 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
                 .Expect(HttpStatusCode.OK);
             return ($"changesets/{changeset}/unschedule", null);
         }),
+        ("comments.create", async () => ("comments", new JsonObject { ["entry"] = await PageAsync(), ["path"] = "heading", ["quote"] = "page", ["body"] = "Shorter, please." })),
+        ("comments.reply", async () => ($"comments/{await CommentAsync()}/replies", new JsonObject { ["body"] = "Which word?" })),
+        ("comments.markFixed", async () => ($"comments/{await CommentAsync()}/fixed", new JsonObject { ["changeset"] = await ChangesetAsync(), ["reply"] = "Done." })),
+        ("comments.resolve", async () => ($"comments/{await CommentAsync()}/resolve", null)),
+        ("comments.reopen", async () =>
+        {
+            var comment = await CommentAsync();
+            (await host.Authoring.PostJson($"comments/{comment}/resolve")).Expect(HttpStatusCode.OK);
+            return ($"comments/{comment}/reopen", null);
+        }),
+        ("comments.delete", async () => ($"comments/{await CommentAsync()}/delete", null)),
         ("changesets.abandon", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/abandon", null)),
         ("changesets.requestReview", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/request-review", new JsonObject { ["comment"] = "Ready" })),
         // The development token is no person in a session: both answer refused/personRequired (ApprovalTests covers approving).

@@ -18,20 +18,20 @@ and writes from other processes would never reach webhooks.
     takedown at an end time is Aronia's own act even when a scheduled changeset publishes the same entry in the same
     transaction: its `entry.unpublished` has the system actor and no changeset, and the changeset's own events carry
     its author.
-  - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
+  - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. Also
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
     `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
     change as part of it, so there is no separate `grant.*`), `user.disabled`, `user.enabled`, `user.recovered`,
     `user.deleted` ([09](09-security.md#audit)); since M11-A2 `user.preferencesChanged` (user, language); since M15-B `user.invitationRevoked` (user); `user.recoveryLinkMade` (user, delivery `email` or `link`, expiry: an administrator's or the host command's recovery link, never the link itself); since M8-C `user.passkeyAdded` and `user.passkeyRemoved` (user, passkey
 id, name). `client.registered` (a dynamic
     registration or a service client: id, kind, name, roles, scopes, redirect URIs; never a secret),
-    `client.secretRotated` and `client.deleted`; `connections.revoke` writes `authorization.revoked`. As built (M8-B2,
-    audit class): `changeset.reviewRequested`, `changeset.approved` (the approver as the actor; the content hash, the
+    `client.secretRotated` and `client.deleted`; `connections.revoke` writes `authorization.revoked`. Also (audit
+    class): `changeset.reviewRequested`, `changeset.approved` (the approver as the actor; the content hash, the
     step-up method and the comment), `changeset.rejected` (with the comment), `changeset.approvalDropped` (an edit
     changed what an approval was bound to; the new content hash) and `schema.planApproved` (the plan's hash, from and to
     which manifests, the step-up method). `graphql.documentsRegistered` (the trusted
     documents a registration stored: their ids and operation names). `environment.adopted`
-    (the new identity, the one it replaced, and how many webhooks, deliveries, job runs and, since M10-B2, recovery
+    (the new identity, the one it replaced, and how many webhooks, deliveries, job runs, recovery
     requests (`recoveryRequestsCleared`) and, before v1, tokens, connections, sessions and service client secrets
     (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
     production host) and `sync.applied` (a page
@@ -43,7 +43,7 @@ id, name). `client.registered` (a dynamic
 
   Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
 
-  Written today: `entry.created`, `entry.draftSaved` (draft retention; one per part written, `locale` null for the
+  Written: `entry.created`, `entry.draftSaved` (draft retention; one per part written, `locale` null for the
   invariant part, with `revision`, `changedFields`, the top-level fields the draft changes relative to its base, and
   `fields`, the part's top-level fields the write changed: always field keys, never paths inside a field, so a
   consumer can match them against the model; the write result's `changes` has the paths), `entry.variantCreated`, `entry.published` (the parts and versions published, the locales the
@@ -57,7 +57,7 @@ id, name). `client.registered` (a dynamic
   of its errors' `pointer`, `code`, `entry` and `locale`; the problem's words, which may quote a value, are the changeset's
   `failure` in `changesets.get`, and a message made from an event an earlier version wrote with a `detail` goes without it),
   `changeset.abandoned`, `schema.applied` (the revision, its steps, and the cache tags of anchors the plan moved) and
-  `operation.refused`. *M11-C2*: an agent's changeset has an empty title (each surface names it), so the changeset
+  `operation.refused`, and the [comment events](15-comments.md#operations). An agent's changeset has an empty title (each surface names it), so the changeset
   events (`changeset.created`, `updated`, `scheduled`, `unscheduled`, `abandoned`, `published`, `failed`,
   `reviewRequested`, `approved`, `rejected`, `approvalDropped`) carry its `kind` and `owner` (`{ kind, id, client }`:
   the person or service it works for and the client) beside `title`; a webhook receiver names it from them, as the

@@ -14,7 +14,11 @@ internal static class CommentText
     /// <summary>How much of the text around a quote is compared: an edit further away says nothing about the words.</summary>
     private const int Near = 20;
 
-    public static bool IsBlank(string text) => string.IsNullOrWhiteSpace(Stega.Clean(text));
+    /// <summary>What is wrong with a text someone wrote, or null.</summary>
+    public static string? Refusal(string text) =>
+        string.IsNullOrWhiteSpace(Stega.Clean(text)) ? "can't be empty"
+        : text.Contains('\0', StringComparison.Ordinal) ? "can't contain the NUL character (U+0000)"
+        : null;
 
     /// <summary>Whether a field can hold words to quote: text, rich text, or a list of text.</summary>
     public static bool Holds(FieldSchema field) => field.Kind is FieldKind.Text or FieldKind.RichText || (field.Kind == FieldKind.List && field.Item is { Kind: FieldKind.Text });
@@ -29,13 +33,13 @@ internal static class CommentText
         {
             return false;
         }
-        if (locale is not null && entry.Type.HasVariants && entry.Variant(locale) is not { Exists: true }
-            && TopField(entry.Type, path) is { } top && entry.Type.Part(invariant: true).FindField(top.Key) is null)
-        {
-            return true;
-        }
-        return Find(entry.Type, fields(locale), path) is not var (_, value) || (quote is not null && !Contains(PlainText(value), quote, before, after));
+        return Missing(entry, locale, path) || Find(entry.Type, fields(locale), path) is not var (_, value) || (quote is not null && !Contains(PlainText(value), quote, before, after));
     }
+
+    /// <summary>Whether the path's field is a language's own and the entry has never been in that language, as the layer sees it.</summary>
+    public static bool Missing(LoadedEntry entry, string? locale, string path) =>
+        entry.Type.HasVariants && entry.Variant(locale) is not { Draft: not null } and not { Base: not null }
+        && TopField(entry.Type, path) is { } top && entry.Type.Part(invariant: true).FindField(top.Key) is null;
 
     /// <summary>The entry type's own field a path starts in, by its key now or an earlier one; null when the type has none.</summary>
     public static FieldSchema? TopField(ContentTypeSchema type, string path)

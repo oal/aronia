@@ -518,6 +518,39 @@ public interface IContentStore
     /// <summary>The live leases and presence now, as keys only, for the live follower to notice what came or went.</summary>
     ValueTask<IReadOnlyList<LiveHold>> GetLiveHoldsAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary>A page of comments after <paramref name="after"/>, an entry's together and oldest first.</summary>
+    ValueTask<IReadOnlyList<CommentRow>> ListCommentsAsync(CommentFilter filter, CommentPosition? after, int limit, CancellationToken cancellationToken);
+
+    ValueTask<int> CountCommentsAsync(CommentFilter filter, CancellationToken cancellationToken);
+
+    /// <summary>The replies of these comments, each comment's oldest first.</summary>
+    ValueTask<IReadOnlyList<CommentReplyRow>> GetCommentRepliesAsync(IReadOnlyCollection<Guid> commentIds, CancellationToken cancellationToken);
+
+    /// <summary>A comment, its row locked until the transaction ends with <paramref name="lockRow"/>. A comment's lock comes after every other.</summary>
+    ValueTask<CommentRow?> GetCommentAsync(Guid id, bool lockRow, CancellationToken cancellationToken);
+
+    /// <summary>Counts an entry's open comments, after whoever else is adding to them (before any lock on a comment).</summary>
+    ValueTask<int> CountOpenCommentsForUpdateAsync(Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>Adds a comment. Not found when its entry was purged meanwhile.</summary>
+    ValueTask InsertCommentAsync(CommentRow comment, CancellationToken cancellationToken);
+
+    /// <summary>Writes what can change of a comment: where it is fixed, and who resolved it.</summary>
+    ValueTask UpdateCommentAsync(CommentRow comment, CancellationToken cancellationToken);
+
+    /// <summary>Removes a comment and its replies.</summary>
+    ValueTask DeleteCommentAsync(Guid id, CancellationToken cancellationToken);
+
+    ValueTask InsertCommentReplyAsync(CommentReplyRow reply, CancellationToken cancellationToken);
+
+    ValueTask DeleteCommentReplyAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Resolves the open comments fixed in a changeset, which keep naming it, and returns them.</summary>
+    ValueTask<IReadOnlyList<CommentChange>> ResolveCommentsFixedInAsync(Guid changesetId, Operations.ActorRef by, DateTimeOffset at, CancellationToken cancellationToken);
+
+    /// <summary>Takes the changeset away from the open comments fixed in it, and returns them.</summary>
+    ValueTask<IReadOnlyList<CommentChange>> ReleaseCommentsFixedInAsync(Guid changesetId, CancellationToken cancellationToken);
+
     /// <summary>Every draft in a changeset, by entry and locale. <c>Data</c> has only the fields it changes (<c>ChangedFields</c>).</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken cancellationToken);
 

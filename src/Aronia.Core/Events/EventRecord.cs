@@ -94,6 +94,9 @@ public static class EventTypes
     public static readonly EventType DraftLeaseTakenOver = new("draft.leaseTakenOver", EventRetention.Draft);
     public static readonly EventType ContentReset = new("content.reset", EventRetention.Audit);
 
+    /// <summary>Whether an event is a comment's, which changes nothing of the entry it names.</summary>
+    public static bool IsComment(string type) => type.StartsWith("comment.", StringComparison.Ordinal);
+
     public static readonly EventType CommentCreated = new("comment.created", EventRetention.Audit);
     public static readonly EventType CommentReplied = new("comment.replied", EventRetention.Audit);
     public static readonly EventType CommentFixed = new("comment.fixed", EventRetention.Audit);

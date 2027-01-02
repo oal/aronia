@@ -8,6 +8,7 @@ later. A comment is about content and never part of it.
 - **A comment belongs to one entry**, and has an anchor, a text, who wrote it and when, and replies (one level).
 - **The anchor** is the narrowest of these that holds: the entry; a language of it; a field, by its [address](07-frontend.md#visual-editing)'s
   path, with components by key; words in that field, as a **quote** with a little text on each side to tell equal quotes apart.
+  A path without a language is about the site's default language when the field has one.
 - **A quote may stop matching.** The comment stays on its field, keeps the quote, and says that the text has changed
   (`textChanged`). Following words through every edit would put marks in the content, and the quote says enough for a person or an agent.
   A component that is gone leaves the comment on the entry, which says so the same way.
@@ -39,14 +40,20 @@ Comments are stored beside the content. Writing, answering or resolving one:
 - `comments.markFixed` names the comment and the changeset that holds the fix, which must take edits. The fix may be in another entry
   (a shared author), so the changeset needn't change the comment's own.
 - **Publishing the changeset resolves the comments fixed in it**, in the same transaction, whichever way it is published (by hand, by a plan or when it is due). A publish that fails resolves none.
-- Abandoning the changeset makes them open again, without `fixedIn`.
+- Abandoning the changeset makes them open again, without `fixedIn`, and sends `comment.reopened` for each.
 - Marking a comment fixed in another changeset replaces the first. A person takes the mark away by reopening.
 - A fix made in the shared draft has no changeset to wait for: the person resolves the comment.
 
 ## Life of the entry
 
 Comments of a deleted entry are left out of every list and come back with it. They go when the entry's data goes. A comment on an entry that
-exists only in a changeset names the changeset when it is written or read, as reading the entry does.
+exists only in a changeset names the changeset when it is written or read, as reading the entry does. What is
+done to a comment that exists already needs only its id: the actor must be able to read the entry, in that changeset if it exists only there.
+
+## Locks
+
+A comment's locks come last ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order)): the changeset's, then the one that counts an entry's
+open comments, then the comment's row. Writing a comment takes no entry lock, so it waits for no one who edits.
 
 ## Operations
 
