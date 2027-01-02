@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
@@ -82,6 +83,27 @@ internal static class CommentRules
     private static void Emit(OperationContext ctx, EventType type, CommentChange comment, Guid? reply, Guid? changeset) =>
         ctx.Emit(type, comment.EntryId, comment.CreatedIn, new CommentPayload(comment.Id, comment.Type, comment.SiteId, comment.Locale, comment.Path) { Reply = reply, Changeset = changeset },
             AroniaJson.Context.CommentPayload);
+
+    /// <summary>
+    /// Takes the changeset a comment is fixed in out of the payloads of comment events, where the actor doesn't see it: the event isn't one of that
+    /// changeset, so whoever may read the entry gets it. Everything that shows payloads to an actor asks here.
+    /// </summary>
+    public static async ValueTask HideUnseenAsync(OperationContext ctx, IEnumerable<(string Type, JsonObject? Payload)> events, CancellationToken ct)
+    {
+        var named = new List<(JsonObject Payload, Guid Changeset)>();
+        foreach (var (type, payload) in events)
+        {
+            if (EventTypes.IsComment(type) && payload is not null && EventPayloads.Id(payload["changeset"]) is { } id)
+            {
+                named.Add((payload, id));
+            }
+        }
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, [.. named.Select(n => n.Changeset).Distinct()], ct).ConfigureAwait(false);
+        foreach (var (payload, _) in named.Where(n => unseen.Contains(n.Changeset)))
+        {
+            payload.Remove("changeset");
+        }
+    }
 
     /// <summary>A changeset was published, in this transaction: the comments fixed in it are resolved.</summary>
     public static async ValueTask PublishedAsync(OperationContext ctx, Guid changeset, CancellationToken ct)

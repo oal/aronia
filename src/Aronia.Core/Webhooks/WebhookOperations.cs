@@ -588,6 +588,10 @@ internal sealed class ListDeliveriesHandler(Events.EventCatalog? eventCatalog = 
             }
         }
         var heads = ids.Count > 0 ? await ctx.Content.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false) : new Dictionary<Guid, EntryHead>();
+        if (op.Payloads)
+        {
+            await Operations.Comments.CommentRules.HideUnseenAsync(ctx, rows.Select(r => (r.Type, r.Payload["data"]?["payload"] as JsonObject)), ct).ConfigureAwait(false);
+        }
         return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads) with
         {
             Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.View, ctx.Actor, d.Type, heads, catalog) : null,
