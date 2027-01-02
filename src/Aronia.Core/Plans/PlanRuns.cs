@@ -545,7 +545,7 @@ internal static class PlanRuns
         // Nothing drifted: the changeset the run made goes, as in a plan applied in one transaction.
         // Its readers learn it is gone from the event, as one abandoned in place.
         ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
-        await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
+        await ChangesetRules.DeleteAsync(ctx, changesetId, ct).ConfigureAwait(false);
         return true;
     }
 

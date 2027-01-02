@@ -1008,7 +1008,11 @@ public sealed record CommentRow(
     bool FixedAgent = false,
     DateTimeOffset? FixedAt = null,
     Operations.ActorRef? ResolvedBy = null,
-    DateTimeOffset? ResolvedAt = null);
+    DateTimeOffset? ResolvedAt = null)
+{
+    /// <summary>In how many places the field's text had the quote when the comment was written: 0, 1, or 2 for more. Null without a quote or a text.</summary>
+    public int? Quoted { get; init; }
+}
 
 public sealed record CommentReplyRow(Guid Id, Guid CommentId, string Body, Operations.ActorRef Author, bool Agent, DateTimeOffset CreatedAt);
 

@@ -334,9 +334,9 @@ public interface IContentStore
     /// How much stored JSON <see cref="GetEntryInputsAsync"/> reads of these entries for one layer (<see cref="DraftsOf"/>), in
     /// stored characters: the shared drafts and those of <paramref name="changeset"/>, with their bases and conflict markers, and
     /// each part's published version, or its last published one when it is not published now. One statement on each store.
-    /// Missing ids are left out.
+    /// Missing ids are left out. With <paramref name="onlyKeys"/>, of the values only those under these top-level keys count, as that method reads them.
     /// </summary>
-    ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken cancellationToken, IReadOnlyCollection<string>? onlyKeys = null);
 
     /// <summary>
     /// What publishing reads about the entries it writes (<see cref="PublishInputs"/>), in one round trip: checkpoints and
@@ -525,6 +525,9 @@ public interface IContentStore
 
     /// <summary>The replies of these comments, each comment's oldest first.</summary>
     ValueTask<IReadOnlyList<CommentReplyRow>> GetCommentRepliesAsync(IReadOnlyCollection<Guid> commentIds, CancellationToken cancellationToken);
+
+    /// <summary>How many characters the replies of each of these comments have in all. One without replies is left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, long>> GetCommentReplySizesAsync(IReadOnlyCollection<Guid> commentIds, CancellationToken cancellationToken);
 
     /// <summary>A comment, its row locked until the transaction ends with <paramref name="lockRow"/>. A comment's lock comes after every other.</summary>
     ValueTask<CommentRow?> GetCommentAsync(Guid id, bool lockRow, CancellationToken cancellationToken);

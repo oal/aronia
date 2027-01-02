@@ -9,6 +9,7 @@ CREATE TABLE comments (
     quote text,
     quote_before text,
     quote_after text,
+    quoted integer,
     body text NOT NULL,
     author jsonb NOT NULL,
     agent boolean NOT NULL,

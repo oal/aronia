@@ -188,9 +188,8 @@ public sealed class CommentTests
                 (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = at })).Expect(HttpStatusCode.OK);
                 if (way == "together")
                 {
-                    var second = await Cs.CreateAsync(host, "At the same time");
-                    (await Cs.PatchAsync(host, pages[2], second, new JsonObject { ["heading"] = "New too" })).Expect(HttpStatusCode.OK);
-                    (await host.Authoring.PostJson($"changesets/{second}/schedule", new JsonObject { ["publishAt"] = at })).Expect(HttpStatusCode.OK);
+                    // A page that ends at the moment the changeset is due: both are one transaction's.
+                    (await host.Authoring.PostJson($"entries/{pages[2]}/publish-until", new JsonObject { ["publishUntil"] = at })).Expect(HttpStatusCode.OK);
                 }
                 host.Clock.Advance(TimeSpan.FromHours(1));
                 await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(Ct);
@@ -207,6 +206,10 @@ public sealed class CommentTests
         // In the publish's own transaction.
         if (!SqliteTestStorage.Selected)
         {
+            if (way == "together")
+            {
+                Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(DISTINCT tx_id) FROM aronia.events WHERE type IN ('comment.resolved', 'entry.unpublished')"));
+            }
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(DISTINCT tx_id) FROM aronia.events WHERE type IN ('comment.resolved', 'changeset.published') AND (changeset_id IS NULL OR changeset_id = $1)",
                 Guid.Parse(changeset)));
         }
@@ -414,7 +417,6 @@ public sealed class CommentTests
         await RefusedAsync(page, "badPath", new() { ["path"] = "nothing" });
         await RefusedAsync(page, "badPath", new() { ["path"] = "content[k:c1].headline" });
         await RefusedAsync(page, "badPath", new() { ["path"] = "content[0]" });
-        await RefusedAsync(page, "badInput", new() { ["path"] = "readingMinutes", ["quote"] = "0" });
         var (author, _) = await Entries.DocsRootAsync(host);
         var article = await Entries.CreateAsync(host, Entries.Article("en-only", "English", author, parent: await Routes.EntryAtAsync(host, "/en", "docs")));
         await RefusedAsync(article, "badInput", new() { ["locale"] = "xx" });

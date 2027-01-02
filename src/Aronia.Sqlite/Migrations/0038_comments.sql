@@ -9,6 +9,7 @@ CREATE TABLE comments (
     quote TEXT,
     quote_before TEXT,
     quote_after TEXT,
+    quoted INTEGER,
     body TEXT NOT NULL,
     author TEXT NOT NULL,
     agent INTEGER NOT NULL,

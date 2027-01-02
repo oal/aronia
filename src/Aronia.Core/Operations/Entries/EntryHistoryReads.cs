@@ -160,14 +160,7 @@ internal sealed class ListEntryEventsHandler : IOperationHandler<ListEntryEvents
             ChangesetAccess.AudienceOf(ctx.Actor)).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();
         var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.Actor.Id), ct).ConfigureAwait(false);
-        // A comment's event names the changeset it is fixed in, which the event itself isn't of.
-        static Guid? FixedIn(System.Text.Json.Nodes.JsonObject payload, string type) =>
-            Events.EventTypes.IsComment(type) && Guid.TryParse((string?)payload["changeset"], out var id) ? id : null;
-        var unseen = await ChangesetAccess.UnseenAsync(ctx, [.. page.Select(r => FixedIn(r.Payload, r.Type)).OfType<Guid>().Distinct()], ct).ConfigureAwait(false);
-        foreach (var row in page.Where(r => FixedIn(r.Payload, r.Type) is { } id && unseen.Contains(id)))
-        {
-            row.Payload.Remove("changeset");
-        }
+        await Comments.CommentRules.HideUnseenAsync(ctx, page.Select(r => (r.Type, (JsonObject?)r.Payload)), ct).ConfigureAwait(false);
         return new EntryEventList([.. page.Select(r => new EntryEventView(r.Id, r.Type, r.ChangesetId, names.View(r.Actor), r.At, r.Payload))],
             rows.Count > limit ? page[^1].Position.ToString(CultureInfo.InvariantCulture) : null);
     }

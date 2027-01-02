@@ -82,6 +82,7 @@ public sealed class LockWaitTests
         "userAccess" => s.Identity.LockUserAccessAsync("someone", exclusive: true, Ct),
         "tokens" => s.Operations.LockTokensAsync(Ct),
         "consumer" => s.Events.ClaimConsumerAsync("someone", Ct),
+        "comments" => new ValueTask(s.Content.CountOpenCommentsForUpdateAsync(First, Ct).AsTask()),
         _ => throw new ArgumentOutOfRangeException(nameof(what)),
     };
 
@@ -97,6 +98,7 @@ public sealed class LockWaitTests
     [InlineData("userAccess", "writeBusy")]
     [InlineData("tokens", "writeBusy")]
     [InlineData("consumer", "writeBusy")]
+    [InlineData("comments", "writeBusy")]
     public async Task Every_advisory_lock_is_waited_for_a_bounded_time_and_leaves_lock_timeout_as_it_was(string what, string reason)
     {
         SkipOnSqlite();

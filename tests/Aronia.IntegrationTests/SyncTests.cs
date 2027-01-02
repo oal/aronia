@@ -359,6 +359,36 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sync_changeset_deleted_because_all_was_set_aside_opens_the_comments_fixed_in_it()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        await Routes.PageAsync(target, "news", await Routes.EntryAtAsync(target, "/"));
+        var news = await Routes.PageAsync(source, "news", root);
+        await WaitForFeedAsync(source, items => Shows(items, news), await CursorAsync(target));
+        var comment = (string)(await Comments.CreateAsync(target, root))["id"]!;
+
+        string? changeset = null;
+        for (var more = true; more;)
+        {
+            var step = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+            more = (bool?)step["more"] == true;
+            if (changeset is null && (string?)step["changeset"] is { } pending)
+            {
+                changeset = pending;
+                await Comments.FixAsync(target, comment, pending);
+            }
+        }
+
+        Assert.NotNull(changeset);
+        (await target.Authoring.GetJson("changesets/" + changeset)).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
+        await CommentReviewTests.OpenedAsync(target, comment, changeset);
+    }
+
+    [Fact]
     public async Task Reset_clears_the_sync_source_state()
     {
         await using var source = await SourceAsync();

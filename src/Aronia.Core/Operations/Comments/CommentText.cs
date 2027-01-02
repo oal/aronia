@@ -14,27 +14,37 @@ internal static class CommentText
     /// <summary>How much of the text around a quote is compared: an edit further away says nothing about the words.</summary>
     private const int Near = 20;
 
+    /// <summary>How much text on one side alone tells an occurrence of a quote from the others.</summary>
+    private const int Enough = 10;
+
     /// <summary>What is wrong with a text someone wrote, or null.</summary>
     public static string? Refusal(string text) =>
         string.IsNullOrWhiteSpace(Stega.Clean(text)) ? "can't be empty"
-        : text.Contains('\0', StringComparison.Ordinal) ? "can't contain the NUL character (U+0000)"
-        : null;
+        : Unreadable(text);
 
-    /// <summary>Whether a field can hold words to quote: text, rich text, or a list of text.</summary>
-    public static bool Holds(FieldSchema field) => field.Kind is FieldKind.Text or FieldKind.RichText || (field.Kind == FieldKind.List && field.Item is { Kind: FieldKind.Text });
-
-    /// <summary>
-    /// Whether what the anchor names is gone from the entry as loaded: its path leads to nothing, its language has no variant to hold the
-    /// field, or the quote isn't in the field's text. An anchor without a path names no text, so none of it can change.
-    /// </summary>
-    public static bool Changed(LoadedEntry entry, string? locale, string? path, string? quote, string? before, string? after, Func<string?, JsonObject> fields)
+    /// <summary>What no store or answer can hold in a text, or null.</summary>
+    public static string? Unreadable(string text)
     {
-        if (path is null)
+        for (var i = 0; i < text.Length; i++)
         {
-            return false;
+            if (text[i] == '\0')
+            {
+                return "can't contain the NUL character (U+0000)";
+            }
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(text[i]))
+            {
+                return "can't contain half of a surrogate pair";
+            }
         }
-        return Missing(entry, locale, path) || Find(entry.Type, fields(locale), path) is not var (_, value) || (quote is not null && !Contains(PlainText(value), quote, before, after));
+        return null;
     }
+
+    /// <summary>Whether a field holds words of its own to compare a quote with: text, rich text, or a list of text.</summary>
+    private static bool HasWords(FieldSchema field) => field.Kind is FieldKind.Text or FieldKind.RichText || (field.Kind == FieldKind.List && field.Item is { Kind: FieldKind.Text });
 
     /// <summary>Whether the path's field is a language's own and the entry has never been in that language, as the layer sees it.</summary>
     public static bool Missing(LoadedEntry entry, string? locale, string path) =>
@@ -48,13 +58,18 @@ internal static class CommentText
         return FieldOf(type, end < 0 ? path : path[..end]);
     }
 
+    /// <summary>Whether the path leads to a value the actor doesn't get (<c>EntryLoader.Withhold</c>). A field the type no longer has may have been a personal one.</summary>
+    public static bool Withheld(Actor actor, ContentTypeSchema? type, string path) =>
+        !actor.ReadsContent || (actor.WithholdsPersonalData && (type is null || TopField(type, path) is not { } field || type.IsPersonal(field.Key)));
+
     private static FieldSchema? FieldOf(IFieldSet set, string key) => set.FindField(key) ?? set.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(key));
 
     /// <summary>
     /// The field an address's path leads to (docs/spec/07-frontend.md#visual-editing) and its value, null when something on the way is gone. Unlike a
     /// patch's path it may go through a component in rich text, which is addressed by its key. A path may end at an item of a list.
+    /// <c>Words</c>: the value as <see cref="Collapse"/> gives it, null when it isn't text: a date, a link, a component. A page shows words for those too.
     /// </summary>
-    public static (FieldSchema Field, JsonNode? Value)? Find(ContentTypeSchema type, JsonObject fields, string path)
+    public static (FieldSchema Field, string? Words)? Find(ContentTypeSchema type, JsonObject fields, string path)
     {
         if (!Drafts.TryParse(path, out var segments) || FieldOf(type, segments[0].Field!) is not { } field)
         {
@@ -92,7 +107,7 @@ internal static class CommentText
             }
             (field, value, item) = (inner, values[inner.Key], false);
         }
-        return (field, value);
+        return (field, !item && HasWords(field) ? Collapse(PlainText(value)) : null);
     }
 
     /// <summary>The component with the key in a rich text, wherever in its blocks it is.</summary>
@@ -120,7 +135,7 @@ internal static class CommentText
     private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
     /// <summary>A stored value's words: a text as it is, a rich text without markup, a list of texts on lines of their own; empty for anything else.</summary>
-    public static string PlainText(JsonNode? value) => value switch
+    private static string PlainText(JsonNode? value) => value switch
     {
         JsonObject doc when doc["content"] is JsonArray => RichTextReading.PlainTextOf(doc),
         JsonArray list => string.Join('\n', list.Select(Text).OfType<string>()),
@@ -128,20 +143,36 @@ internal static class CommentText
     };
 
     /// <summary>
-    /// Whether the quote is in the text where its surroundings say: an occurrence counts when the text next to it agrees on one side, since an
-    /// edit beside the words leaves them as they are. Without surroundings any occurrence does. White space counts as one space, as a page draws it.
+    /// Whether the quote is still in the text, both as <see cref="Collapse"/> gives them. An occurrence with the text on each side as it was is the
+    /// one. So is one with a long enough text on one side, since an edit beside the words leaves them as they are; a short one (" kr.") may follow
+    /// another occurrence as well. <paramref name="once"/>: the text had the quote once when it was written, so the only one now is still it.
+    /// Without surroundings any occurrence does.
     /// </summary>
-    public static bool Contains(string text, string quote, string? before, string? after)
+    public static bool Holds(string text, string quote, string? before, string? after, bool once)
     {
-        text = Collapse(text);
         quote = Collapse(quote);
         var left = Last(Collapse(before ?? ""));
         var right = First(Collapse(after ?? ""));
-        for (var at = text.IndexOf(quote, StringComparison.Ordinal); at >= 0; at = text.IndexOf(quote, at + 1, StringComparison.Ordinal))
+        return Beside(text, left, quote, right)
+            || (left.Length >= Enough && Beside(text, left, quote, ""))
+            || (right.Length >= Enough && Beside(text, "", quote, right))
+            || (once && Count(text, quote) == 1);
+    }
+
+    /// <summary>In how many places the text has the quote: 0, 1, or 2 for more.</summary>
+    public static int Count(string text, string quote)
+    {
+        quote = Collapse(quote);
+        var at = text.IndexOf(quote, StringComparison.Ordinal);
+        return at < 0 ? 0 : text.IndexOf(quote, at + 1, StringComparison.Ordinal) < 0 ? 1 : 2;
+    }
+
+    /// <summary>Whether the quote is somewhere right between the two, which lost the space next to it with their ends.</summary>
+    private static bool Beside(string text, string left, string quote, string right)
+    {
+        foreach (var start in left.Length == 0 ? [quote] : new[] { left + quote, left + " " + quote })
         {
-            if ((left.Length == 0 && right.Length == 0)
-                || (left.Length > 0 && text.AsSpan(0, at).TrimEnd(' ').EndsWith(left, StringComparison.Ordinal))
-                || (right.Length > 0 && text.AsSpan(at + quote.Length).TrimStart(' ').StartsWith(right, StringComparison.Ordinal)))
+            if (text.Contains(start + right, StringComparison.Ordinal) || (right.Length > 0 && text.Contains(start + " " + right, StringComparison.Ordinal)))
             {
                 return true;
             }
@@ -149,11 +180,12 @@ internal static class CommentText
         return false;
     }
 
-    private static string Last(string text) => text.Length <= Near ? text : text[^Near..].TrimStart(' ');
+    internal static string Last(string text) => text.Length <= Near ? text : text[^(char.IsLowSurrogate(text[^Near]) ? Near - 1 : Near)..].TrimStart(' ');
 
-    private static string First(string text) => text.Length <= Near ? text : text[..Near].TrimEnd(' ');
+    internal static string First(string text) => text.Length <= Near ? text : text[..(char.IsHighSurrogate(text[Near - 1]) ? Near - 1 : Near)].TrimEnd(' ');
 
-    private static string Collapse(string text)
+    /// <summary>White space as one space, as a page draws it, and none at the ends.</summary>
+    public static string Collapse(string text)
     {
         var result = new StringBuilder(text.Length);
         var space = false;

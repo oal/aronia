@@ -107,7 +107,7 @@ public sealed record CreateComment : IOperation<CommentView>, IValidatableOperat
     [MaxLength(CommentLimits.Path)]
     public string? Path { get; init; }
 
-    /// <summary>The words in the field it is about, as plain text.</summary>
+    /// <summary>The words it is about, as the page shows them: from a text, or what the page writes for a date, a link or a component.</summary>
     [MaxLength(CommentLimits.Quote)]
     public string? Quote { get; init; }
 
@@ -140,9 +140,13 @@ public sealed record CreateComment : IOperation<CommentView>, IValidatableOperat
         {
             yield return new ProblemError("/quote", "badInput", $"'quote' {quote}");
         }
-        if ((Before + After).Contains('\0', StringComparison.Ordinal))
+        if (Before is not null && CommentText.Unreadable(Before) is { } before)
         {
-            yield return new ProblemError(Before?.Contains('\0', StringComparison.Ordinal) == true ? "/before" : "/after", "badInput", "can't contain the NUL character (U+0000)");
+            yield return new ProblemError("/before", "badInput", $"'before' {before}");
+        }
+        if (After is not null && CommentText.Unreadable(After) is { } after)
+        {
+            yield return new ProblemError("/after", "badInput", $"'after' {after}");
         }
         if (Quote is null && (Before ?? After) is not null)
         {
@@ -244,10 +248,12 @@ public sealed record CommentList(IReadOnlyList<CommentView> Items, int Total, st
 /// A comment. <see cref="Agent"/>: an agent wrote it. <see cref="MayDelete"/>: the caller may delete it.
 /// </summary>
 public sealed record CommentView(Guid Id, CommentEntry Entry, CommentAnchor Anchor, string Body, ActorView Author, bool Agent, DateTimeOffset CreatedAt, CommentState State, bool MayDelete)
+    : IReadAgainResult
 {
     /// <summary>
     /// The text it is about isn't there any more: the quoted words, or the component or field its path names, as the drafts compared with have them.
-    /// Null when that isn't said: the field is too large to compare, or its value is withheld from this reader.
+    /// Null when that isn't said: the field is too large to compare, its value is withheld from this reader, it isn't text, or its text
+    /// never had the quote, which the page then put together itself.
     /// </summary>
     public bool? TextChanged { get; init; }
 
@@ -261,6 +267,12 @@ public sealed record CommentView(Guid Id, CommentEntry Entry, CommentAnchor Anch
 
     /// <summary>The answers, oldest first.</summary>
     public IReadOnlyList<CommentReply> Replies { get; init; } = [];
+
+    object IReadAgainResult.WithoutWords() =>
+        new CommentView(Id, new CommentEntry(Entry.Id, Entry.Type, null, null, null, null), new CommentAnchor(null, null, null, null, null), "", new ActorView(Author.Kind, "", null, null), false, CreatedAt, State, false);
+
+    async ValueTask<object> IReadAgainResult.ReadAgainAsync(object input, OperationContext ctx, CancellationToken ct) =>
+        await CommentViews.ReadAgainAsync(ctx, Id, input switch { CreateComment create => create.Changeset, MarkCommentFixed mark => mark.Changeset, _ => null }, ct).ConfigureAwait(false);
 }
 
 /// <summary>
