@@ -218,6 +218,49 @@ public sealed class MarkdownInputTests
         Assert.Equal(Id("other"), (string?)nb["fields"]!["body"]!["content"]![0]!["content"]![1]!["marks"]![0]!["attrs"]!["ref"]!["id"]);
     }
 
+    /// <summary>
+    /// Markdown is parsed when its step is reached, and what a plan is refused for is still the first key link in it that can't
+    /// name a key: before another problem of an earlier step, and with nothing kept of the steps before.
+    /// </summary>
+    [Fact]
+    public async Task A_key_link_that_cant_name_a_key_is_refused_before_any_other_problem_of_a_step()
+    {
+        await using var host = await Hosts.StartAsync();
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        const string ns = "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b14";
+        static JsonObject Page(string key, string markdown, string publishedOn = "2027-03-01") => new()
+        {
+            ["create"] = "landingPage", ["key"] = key, ["site"] = "main", ["parent"] = new JsonObject { ["path"] = "/" },
+            ["fields"] = new JsonObject { ["slug"] = key, ["heading"] = key, ["publishedOn"] = publishedOn, ["body"] = new JsonObject { ["$markdown"] = markdown } },
+        };
+        async Task<string> RefusedAsync(params JsonObject[] steps)
+        {
+            var plan = new JsonObject { ["version"] = 1, ["namespace"] = ns, ["changeset"] = new JsonObject { ["title"] = "Seed" }, ["steps"] = new JsonArray([.. steps]) };
+            var details = new List<string>();
+            foreach (var dryRun in new[] { true, false })
+            {
+                var answer = await host.Authoring.PostJson(dryRun ? "plans/apply?dryRun=true" : "plans/apply", new JsonObject { ["plan"] = plan.DeepClone() });
+                Assert.InRange((int)answer.Status, 400, 499);
+                details.Add((string)answer.Json["detail"]!);
+            }
+            Assert.Equal(details[0], details[1]);
+            foreach (var key in steps.Select(s => (string)s["key"]!))
+            {
+                (await host.Authoring.GetJson($"entries/{Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), key)}")).Expect(HttpStatusCode.NotFound);
+            }
+            return details[0];
+        }
+
+        const string bad = "See\n\n[x](aronia:$).";
+        // The last step's comes before the second one's date, and the first of two before the other.
+        Assert.StartsWith("Step 2 (create 'three'): 'body' has a key link at Markdown line 3, column 1 that can't name a key",
+            await RefusedAsync(Page("one", "One."), Page("two", "Two.", "never"), Page("three", bad)), StringComparison.Ordinal);
+        Assert.StartsWith("Step 1 (create 'two'): 'body' has a key link",
+            await RefusedAsync(Page("one", "One."), Page("two", bad), Page("three", bad)), StringComparison.Ordinal);
+        // Alone, the other problem is its own step's.
+        Assert.StartsWith("Step 1 (create 'two'): ", await RefusedAsync(Page("one", "One."), Page("two", "Two.", "never"), Page("three", "[one](aronia:$one)")), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_plan_markdown_over_the_node_budget_points_at_the_markdown()
     {

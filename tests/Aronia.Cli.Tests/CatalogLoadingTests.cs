@@ -122,4 +122,41 @@ public sealed class CatalogLoadingTests : IDisposable
             Assert.Equal(1, _fetches);
         }
     }
+
+    [Fact]
+    public async Task Dispatch_keeps_its_part_of_the_catalog_in_a_small_file_and_reads_only_that()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        async Task<CatalogOperation> DispatchAsync()
+        {
+            using var connection = Open();
+            return (await connection.DispatchCatalogAsync(ct)).Get("things.get");
+        }
+        var first = await DispatchAsync();
+        Assert.Equal(1, _fetches);
+        var files = Directory.GetFiles(Path.Combine(_dir, "config", "cache")).Select(f => new FileInfo(f)).OrderBy(f => f.Length).ToList();
+        Assert.Equal(2, files.Count);
+        Assert.Contains(CatalogSummaryList.Shape, files[0].Name, StringComparison.Ordinal);
+        Assert.True(files[0].Length * 10 < files[1].Length, $"{files[0].Length} and {files[1].Length} bytes");
+
+        // The whole catalog isn't read: it could be gone.
+        File.Delete(files[1].FullName);
+        var second = await DispatchAsync();
+        Assert.Equal(1, _fetches);
+        Assert.Equal((first.Name, first.Effect, first.Scope, first.Summary, first.File, first.Http), (second.Name, second.Effect, second.Scope, second.Summary, second.File, second.Http));
+
+        // A command that describes operations still gets all of it.
+        using (var described = Open())
+        {
+            Assert.Equal(100, (await described.CatalogAsync(ct)).Get("things.get").Reasons.Count);
+        }
+        Assert.Equal(2, _fetches);
+
+        // A small file that was changed isn't used, and is made again from the whole one.
+        var tampered = File.ReadAllText(files[0].FullName).Replace("/things/", "/tampered/", StringComparison.Ordinal);
+        File.WriteAllText(files[0].FullName, tampered);
+        Assert.Equal("/api/authoring/v1/things/{id}", (await DispatchAsync()).Http?.Path);
+        Assert.Equal(2, _fetches);
+        Assert.NotEqual(tampered, File.ReadAllText(files[0].FullName));
+    }
 }

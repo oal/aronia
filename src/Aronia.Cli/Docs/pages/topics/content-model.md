@@ -50,7 +50,7 @@ See [Starting content](/docs/ref/field-types#starting-content) for the builder, 
 
 ### Singletons, taxonomies, and plain objects
 
-A **singleton** (`[Singleton]`) allows one entry per site, such as `SiteSettings`. Passing `Key` (`[Singleton(Key = "key")]`) creates a keyed singleton with one entry per site and key value, such as navigation menus. The key must be a required, invariant text field of at most 2,048 bytes. An unkeyed singleton cannot be deleted; a keyed singleton can be deleted, freeing its key for a new entry.
+A **singleton** (`[Singleton]`) allows one entry per site, such as `SiteSettings`. Passing `Key` (`[Singleton(Key = "key")]`) creates a keyed singleton with one entry per site and key value, such as navigation menus. The key must be a required, invariant text field. An unkeyed singleton cannot be deleted. A keyed singleton can be deleted, freeing its key for a new entry.
 
 > **Note: A singleton key is fixed at creation**
 >
@@ -219,7 +219,7 @@ public sealed partial record EmailInput : IFormInput
 - **Invariant item fields:** marking an item field `[Invariant]` keeps its value identical across languages (including an entire nested list, component, or plain object). Nested component and plain-object lists inside a matched item are also matched; components inside rich text are not.
 - **Cross-language writes and undo:** changing item structure or an `[Invariant]` field writes a draft to every language (`entry.draftSaved` per language, with `otherLocales` in the result) and requires write permission for all of them. Locale-scoped grants can edit text only. Removing an item checkpoints and deletes its text in all languages; Undo restores the item, position, and texts in one write while preserving later edits (and populates newly added languages). See [Matched lists and translator grants](/docs/how-to/translate-content#matched-lists-and-translator-grants).
 - **Changesets and publishing:** adding the entry to a [changeset](/docs/topics/changesets) brings all languages with a shared draft along (`languagesEntered`). If the changeset already has a different order or `[Invariant]` value, the changeset wins and emits a `textsLost` warning. Publishing a subset of languages propagates structural changes to other languages' shared drafts; incomplete languages can be excluded or moved back to the shared draft via `changesets.removeEntry` with `parts` and `move`.
-- **Schema rules:** enabling `[Matched]` on an existing field is blocked as `unsupported` (create a new field and migrate content); disabling it is a normal schema change. `[Matched]` applies only to localized `Components<T>` fields (`ARN0046`), and `[Invariant]` on an item type never used in a matched list warns (`ARN0047`).
+- **Schema rules:** enabling `[Matched]` on a field in use needs every entry to have the same items in every language. The schema plan refuses it until they do, and `entries.alignList` aligns one entry at a time. See [Matching a list in use](/docs/topics/schema-migrations#matching-a-list-in-use). Disabling it is a normal schema change. `[Matched]` applies only to localized `Components<T>` fields (`ARN0046`), and `[Invariant]` on an item type never used in a matched list warns (`ARN0047`).
 
 Rich text fields can embed components as well: `RichText<T>` permits components matching `T` between paragraphs. These docs use `RichText<IDocEmbed>` to embed callout blocks.
 
@@ -248,6 +248,8 @@ public sealed partial record ArticleTeaser : ISection
 
 References, links, assets, shared components, and breadcrumbs resolve in the requested locale's reading chain, even inside a document served from a fallback locale. Each target uses its first live document in that chain, while the served document's own fields stay in the locale it was served from. See [Localization](/docs/topics/localization).
 
+### Reference rules
+
 A required reference cannot target an entry that is not live. Aronia blocks unpublishing or deleting an entry referenced by published required fields unless the same publish updates those referring entries too. A reference in a [retired](/docs/topics/schema-migrations) field (or nested inside one) is not treated as required, except for a shared component, which is always required, and it can resolve to `null` even though its generated type is not nullable. Optional references pointing to unpublished entries resolve to `null`, and their generated TypeScript types reflect that.
 
 A shared entry is served on every site, so a required reference on it (`Ref<T>`, `Refs<T>` or an internal `Link`) must target a shared entry. Pointing a required reference from a shared entry to a site's entry is refused with `crossSite`. Create the entry in the target's site (set `site`), or make the reference optional. See [Site entries and shared entries](/docs/topics/sites#site-entries-and-shared-entries).
@@ -262,6 +264,17 @@ An asset is an entry of a built-in asset type (`Image`, `Video`, `Audio`, or `Fi
 
 An asset's binary file is stored as an immutable **blob**, identified by its SHA-256 hash. Uploading a replacement file creates a new version pointing to a new blob. Typically the file itself, and an image's decorative mark, are invariant while alt text and captions are localized. Assets follow the same draft-and-publish lifecycle as any other entry, so newly uploaded files stay private until published. See [Media and image transforms](/docs/topics/media) for presets, focal points, and blob storage.
 
+## Editors of your own
+
+The admin picks an input from a field's type. A field can name another editor with `[Editor("extension/editor")]`, which comes from an **admin extension**: a script that your host, or a NuGet package it uses, registers. Opening hours can then be a week to fill in instead of fourteen time fields.
+
+- **It changes the input, not the field.** The value is still a number, a text, or a plain object, so storage, validation, the APIs, and the generated types don't depend on the extension. Extensions can't add new kinds of fields.
+- **Content stays editable without it.** The admin uses the built-in editor when an extension is missing, fails, or was built for another version.
+- **Some fields keep their own editors.** Rich text, references, files, and lists of components carry rules about translation and access that an extension can't replace.
+- **Its script can do everything the signed-in person may**, including approving and publishing. Use only extensions you trust, as with any package that runs in your host. Nothing can be installed from the admin.
+
+Extensions are experimental. They can't add pages or sections to the admin yet, or call other origins. See [Give a field its own editor](/docs/how-to/field-editor).
+
 ## Publish checks in code
 
 A content type can also have checks that run when it is published. Write a class implementing `IValidator<T>` for an entry type (or an interface it has) and register it with `cms.AddValidator<TEntry, TValidator>()`:
@@ -275,7 +288,7 @@ See [Field types and attributes](/docs/ref/field-types) for the model's other ru
 
 ## Schema changes
 
-Building your model project writes `aronia.schema.json`. On startup, the host compares that manifest with the last applied schema and generates a schema plan. Non-destructive steps, such as adding types or fields, renaming with `[RenamedFrom]`, or retiring with `[Retired]`, apply automatically at startup. A destructive step holds the whole plan until it is applied.
+Building your model project writes `aronia.schema.json`. On startup, the host compares that manifest with the last applied schema and generates a schema plan. Non-destructive steps, such as adding types or fields, renaming with `[RenamedFrom]`, or retiring with `[Retired]`, apply automatically at startup. A destructive step holds the whole plan until it is applied. Until it is applied, writes are refused with `unavailable`/`schemaPending`.
 
 See [Schema migrations](/docs/topics/schema-migrations) for the full rules and [Apply a schema change](/docs/how-to/apply-a-schema-change) for the rollout steps.
 

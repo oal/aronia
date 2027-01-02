@@ -57,6 +57,7 @@ STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 CONTAINER_CLI="$(command -v podman || command -v docker || true)"
 CONNECTION="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e"
 [[ "$STORAGE" == sqlite ]] && CONNECTION="Data Source=$WORK/db/aronia.db"
+DEV_TOKEN="aru_dev_local_example_token"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 HOST_PID=""
@@ -111,10 +112,13 @@ start_host() {
   local log="$WORK/host-$1.log" environment="$2"
   shift 2
   stop_host
+  local -a token=()
+  [[ "$environment" == Development ]] && token=("Aronia__Authoring__DevelopmentToken=$DEV_TOKEN")
   (
     cd "$WORK/site"
     exec env "ASPNETCORE_ENVIRONMENT=$environment" "ASPNETCORE_URLS=$SITE" \
       "ConnectionStrings__aronia=$CONNECTION" \
+      "${token[@]}" \
       "Blobs__Root=$WORK/blobs" "Aronia__Media__StagingDirectory=$WORK/staging" \
       "Aronia__Sites__main__Origin=$SITE" Aronia__Sites__main__Indexable=true \
       "Aronia__Sites__docs__Origin=$DOCS" Aronia__Sites__docs__Indexable=true Aronia__PageCache__Megabytes=8 "$@" dotnet Example.Razor.dll

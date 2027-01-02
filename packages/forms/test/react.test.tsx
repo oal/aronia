@@ -542,6 +542,34 @@ describe("sending in place", () => {
     expect(Object.entries(sent[0]!["answers"] as object).sort()).toEqual([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "string"]]);
   });
 
+  it("does not show an inherited Object.prototype member as a problem in place", async () => {
+    const special: FormEntry = {
+      ...formEntry,
+      fields: {
+        ...formEntry.fields!,
+        inputs: [
+          { key: "constructor", type: "formShortTextInput", fields: { label: "Constructor", required: false, name: null, minLength: null, maxLength: null } },
+          { key: "toString", type: "formShortTextInput", fields: { label: "ToString", required: false, name: null, minLength: null, maxLength: null } },
+        ],
+      },
+    };
+    vi.stubGlobal("fetch", async () => Response.json({ status: "problems", problems: {} }, { status: 422 }));
+    const empty = render(<Form value={special} locale="en" page="/contact" />);
+    fireEvent.submit(empty.container.querySelector("form")!);
+    await waitFor(() => expect(empty.container.querySelector(".aronia-form-errors")).not.toBeNull());
+    expect(empty.container.querySelectorAll(".aronia-form-error")).toHaveLength(0);
+    expect(empty.container.querySelectorAll(".aronia-form-errors li")).toHaveLength(0);
+    empty.unmount();
+
+    // An own problem for such a key is still shown.
+    vi.stubGlobal("fetch", async () => Response.json({ status: "problems", problems: { constructor: "Constructor problem." } }, { status: 422 }));
+    const own = render(<Form value={special} locale="en" page="/contact" />);
+    fireEvent.submit(own.container.querySelector("form")!);
+    await waitFor(() => expect(own.container.querySelector(".aronia-form-errors")).not.toBeNull());
+    expect([...own.container.querySelectorAll(".aronia-form-error")].map((p) => p.textContent)).toEqual(["Constructor problem."]);
+    expect([...own.container.querySelectorAll(".aronia-form-errors li")].map((li) => li.textContent)).toEqual(["Constructor: Constructor problem."]);
+  });
+
   it("does nothing when another handler prevented the submit", async () => {
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {

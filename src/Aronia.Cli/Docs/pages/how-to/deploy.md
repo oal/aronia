@@ -89,7 +89,7 @@ Aronia__ForwardedHeaders__KnownNetworks__0=172.20.0.0/14
 >
 > ASP.NET Core's `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` clears known proxies and trusts `X-Forwarded-For` from any caller, allowing clients that can reach the container to spoof IP addresses and bypass rate limits. Configure `Aronia:ForwardedHeaders` instead.
 
-Your proxy must also overwrite `Host` and `X-Forwarded-Host` with the public hostname, because site selection, preview routes, and page cache keys depend on `Host`.
+Your proxy must overwrite `Host` with the public hostname, because site selection, preview routes, and page cache keys depend on `Host`. `X-Forwarded-Host` is ignored by default; set `Aronia:ForwardedHeaders:ForwardHost=true` only when every proxy overwrites it too.
 
 On a headless front end, asset URLs are relative by default (`/api/query/v1/assets/…`), so share images (`og:image`) use the site's origin. Either forward `/api/query/v1/assets/…` to the CMS in your reverse proxy, or set `Aronia:Media:BaseUrl` to a publicly reachable URL (`aronia dev` and Aspire set it to the CMS's local address). A Razor host serves assets under `/__aronia`, so it needs neither.
 
@@ -124,6 +124,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
     }
 }
 ```
@@ -182,7 +183,7 @@ Each site previews at its **preview URL**, which defaults to its origin (`Aronia
   1. Ensure the site's `Origin` points to the front end so preview links open there. If previews run on a separate host, set `Aronia:Sites:{site}:PreviewUrl` (for example, `https://preview.example.com`).
   2. Register a revalidation webhook pointing at `https://www.example.com/__aronia/revalidate` (`dotnet aronia webhooks create revalidate --kind revalidate --url https://www.example.com/__aronia/revalidate`) and set the printed signing secret as `ARONIA_REVALIDATE_SECRET` on the front end.
   3. If your front end calls the Query API from a fixed IP range, add that range to `Aronia:RateLimits:ExemptNetworks` or authenticate reads with a read token (`arr_…`).
-  4. If you use GraphQL, run `dotnet aronia graphql register` in your deployment pipeline before rolling out the new front end.
+  4. If you use GraphQL, run [`dotnet aronia graphql register`](/docs/ref/cli#aronia-graphql-register-manifest) in your deployment pipeline before rolling out the new front end.
 
 ### Allow scripts from other sites
 

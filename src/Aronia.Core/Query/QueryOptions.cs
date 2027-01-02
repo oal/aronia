@@ -67,6 +67,9 @@ public sealed class QueryOptions
     /// <summary>The most preview streams (<c>GET /preview/stream</c>) open at once for one preview token on a replica (<c>Aronia:Query:PreviewStreamsPerToken</c>, default 4).</summary>
     public int PreviewStreamsPerToken { get; set; } = 4;
 
+    /// <summary>The most preview streams open at once on a replica for the preview tokens one person made, all together (<c>Aronia:Query:PreviewStreamsPerPerson</c>, default 20).</summary>
+    public int PreviewStreamsPerPerson { get; set; } = 20;
+
     /// <summary>The most preview streams open at once on a replica (<c>Aronia:Query:PreviewStreams</c>, default 200).</summary>
     public int PreviewStreams { get; set; } = 200;
 

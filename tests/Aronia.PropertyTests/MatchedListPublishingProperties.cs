@@ -143,7 +143,8 @@ internal sealed class MatchedListPublishingModel
         [new("a", "A de", "inv-a")],
     ];
     // The published list a shared draft's items were edited from (null when the draft has no stored base).
-    private readonly List<PubItem>?[] _sharedBase = [null, null, null];
+    // de's shared draft was written before any language was live, so its stored base is empty, not en's list.
+    private readonly List<PubItem>?[] _sharedBase = [null, null, []];
     private readonly bool[] _sharedDraft = [false, false, true];
     private readonly bool[] _sharedCarried = [false, false, false];
     private readonly bool[] _sharedShell = [false, false, false];
@@ -533,9 +534,10 @@ internal sealed class MatchedListPublishingModel
             _sharedEdited[locale] = false;
         }
         else if (!_live[locale] && SameItems(_lastPublished[locale] ?? [], _shared[locale])
-            && (_lastPublished[locale] is not null || _sharedDefault[locale]))
+            && (_lastPublished[locale] is not null || (_sharedDefault[locale] && !_sharedEdited[locale])))
         {
-            // An unpublished language keeps an empty shell, which has no shared changes of its own.
+            // An unpublished language keeps an empty shell, which has no shared changes of its own. A list an
+            // edit emptied stays an edit, even when it was a default shell before.
             _sharedDraft[locale] = true;
             _sharedCarried[locale] = false;
             _sharedShell[locale] = true;
@@ -899,6 +901,7 @@ internal sealed class MatchedListPublishingModel
         _sharedCarried[locale] = false;
         _sharedConflict[locale] = false;
         _sharedTitle[locale] = _everPublished[locale];
+        _sharedBase[locale] = null;
         _sharedEdited[locale] = false;
     }
 
@@ -1220,6 +1223,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[other] = true;
                 _sharedCarried[other] = !hadOwn;
                 _sharedShell[other] = false;
+                _sharedEdited[other] = true;
                 NormalizeSharedDraft(other);
                 foreach (var text in lost)
                 {
@@ -1266,7 +1270,7 @@ internal sealed class MatchedListPublishingModel
             _everPublished[l] = true;
             _sharedTitle[l] = true;
             // As production rebases it: a shared draft with items of its own stays, with a conflict marker.
-            if (!_sharedDraft[l] || _sharedShell[l] || SameItems(_shared[l], next) || (old is null && _shared[l].Count == 0))
+            if (!_sharedDraft[l] || _sharedShell[l] || SameItems(_shared[l], next) || (old is null && _shared[l].Count == 0 && !_sharedEdited[l]))
             {
                 _shared[l] = Copy(next);
                 _sharedDraft[l] = false;
@@ -2016,6 +2020,46 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Alpha"),
             new PubFork(MatchedListPublishingModel.Nb, Published: true),
             new PubFork(MatchedListPublishingModel.Nb, Published: true),
+            new PubUpdateScheduled(),
+        ],
+        // Seed 95svMMY9RIQ1: de's discarded shell receives a carried item and de removes it again. The emptied list is
+        // de's edit, so updateScheduled takes de as well as the shared removals of en and nb, warning textsLost for de.
+        [
+            new PubFork(MatchedListPublishingModel.De, Move: true, All: true),
+            new PubFork(MatchedListPublishingModel.En, Published: true),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Name, "a", "Gamma"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", "Gamma"),
+            new PubDiscard(MatchedListPublishingModel.En),
+            new PubUpdateScheduled(),
+        ],
+        // de's shared draft is edited to empty, then de's changeset adds b and publishes it. The edited-empty shared
+        // draft stays with a conflict marker over [b] instead of being overwritten as an untouched shell.
+        [
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", null),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Insert, "b", "B de"),
+            new PubRemove(MatchedListPublishingModel.En),
+            new PubRemove(MatchedListPublishingModel.Nb),
+            new PubPublishChangeset(),
+        ],
+        // Seed 0WFZ7sLGZcK7: de's shared draft was written before any language was live, so its stored base is empty.
+        // Publishing de keeps that edited-empty shared draft, and forking nb from shared must not treat de's empty
+        // draft as a removal of en's item before updateScheduled merges the shared insert.
+        [
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", null),
+            new PubPublishChangeset(),
+            new PubFork(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Insert, "c", "Gamma"),
+            new PubUpdateScheduled(),
+        ],
+        // Seed aiBowMLFbcI3: forking every part with move leaves de's shared draft an empty shell. Removing its item
+        // in the shared draft is an edit, so updateScheduled takes de in instead of treating it as untouched.
+        [
+            new PubDiscard(MatchedListPublishingModel.En),
+            new PubFork(MatchedListPublishingModel.En, Move: true, All: true),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", "Beta"),
             new PubUpdateScheduled(),
         ],
     ];

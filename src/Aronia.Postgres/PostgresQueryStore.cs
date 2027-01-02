@@ -417,6 +417,14 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return await (fields is null ? LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]) : ListAsync(sql, Referenced.Map, ct, [.. parameters])).ConfigureAwait(false);
     }
 
+    public async ValueTask<bool> ShowsAssetFileAsync(ReadSource source, string siteId, Guid assetId, string sha256, CancellationToken ct) =>
+        (await LookupAsync(source,
+            $"""
+            SELECT 1 FROM {QuerySql.Relation(source)} d
+            WHERE d.entry_id = $1 AND (d.site_id = $2 OR d.site_id IS NULL) AND d.head -> 'fields' -> 'blob' ->> 'sha256' = $3
+            LIMIT 1
+            """, r => r.GetInt32(0), ct, Sql.Uuid(assetId), Sql.Text(siteId), Sql.Text(sha256)).ConfigureAwait(false)).Count > 0;
+
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
         CancellationToken ct)
     {
@@ -436,7 +444,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     private static DocumentHit MapHit(NpgsqlDataReader r, int offset = 0) =>
-        new(r.GetGuid(offset), r.GetText(offset + 1), r.GetString(offset + 2), r.GetString(offset + 3), r.GetString(offset + 4), r.GetString(offset + 5));
+        r.GetHit(r.GetGuid(offset), r.GetText(offset + 1), r.GetString(offset + 2), r.GetString(offset + 3), r.GetString(offset + 4), offset + 5);
 
     public async ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
     {
@@ -531,7 +539,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 var locale = reader.GetString(2);
                 var type = reader.GetString(3);
                 var visibility = reader.GetString(4);
-                var document = reader.GetString(5);
+                var hit = reader.GetHit(entry, site, locale, type, visibility, 5);
                 var values = sortValues == 0 ? Array.Empty<string?>() : new string?[sortValues];
                 for (var i = 0; i < values.Length; i++)
                 {
@@ -551,7 +559,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                     snippetDocumentJson = reader.GetText(next + 2);
                     snippetSource = reader.GetText(next + 3) is { } outline ? SnippetSource.Stored(reader.GetText(next + 4) ?? "", outline) : null;
                 }
-                items.Add(new DocumentHit(entry, site, locale, type, visibility, document)
+                items.Add(hit with
                 {
                     SortValues = values,
                     Snippet = snippet,

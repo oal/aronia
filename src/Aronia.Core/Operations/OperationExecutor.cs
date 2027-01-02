@@ -220,7 +220,7 @@ public sealed partial class OperationExecutor(
         RefuseNul(operation, input); // before the aliases, which look paths up
         await Content.EntryAliases.ResolveAsync(storage, registry, actor, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
             catalog.InputSchema(operation), input, cancellationToken).ConfigureAwait(false);
-        return BindInput(operation, input);
+        return Bind(operation, input); // the aliases put only ids in
     }
 
     /// <summary>
@@ -375,6 +375,11 @@ public sealed partial class OperationExecutor(
     public object BindInput(OperationDescriptor operation, JsonObject input)
     {
         RefuseNul(operation, input);
+        return Bind(operation, input);
+    }
+
+    private object Bind(OperationDescriptor operation, JsonObject input)
+    {
         var errors = InputBinding.Validate(catalog.InputSchema(operation), input);
         if (errors.Count > 0)
         {

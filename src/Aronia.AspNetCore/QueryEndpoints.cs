@@ -70,14 +70,14 @@ internal static class QueryEndpoints
         query.Remove(Aronia.Media.RestrictedAssets.Parameter, out var access);
         if (query.Remove(Aronia.Media.PreviewAssets.Parameter, out var preview))
         {
-            // A preview's asset URL (docs/spec/07-frontend.md#images-in-a-preview): the blob the stack showed, while its
+            // A preview's asset URL (docs/spec/07-frontend.md#images-in-a-preview): a blob the stack shows, while its
             // preview token is live; anything that doesn't verify is a plain 404, as an unknown asset is.
             var clock = context.RequestServices.GetRequiredService<TimeProvider>();
             var grant = Aronia.Media.PreviewAssets.Verify(await server.PreviewKeyAsync(context.RequestAborted).ConfigureAwait(false), id, preview, clock.GetUtcNow());
-            if (grant is null || !await context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>()
-                    .PreviewTokenLiveAsync(grant.TokenId, context.RequestAborted).ConfigureAwait(false))
+            if (grant is null || !await PreviewShowsAsync(context, id, grant).ConfigureAwait(false))
             {
-                throw Fail.NotFound(NotFoundReason.Asset, $"This preview URL of the asset {id} isn't valid (anymore).", "Preview URLs last as long as their preview token; open the preview again.");
+                throw Fail.NotFound(NotFoundReason.Asset, $"This preview URL of the asset {id} isn't valid (anymore).",
+                    "A preview URL lasts as long as its preview token, and while the preview shows the file; open the preview again.");
             }
             asset = await server.ServePreviewAsync(id, grant, query, context.RequestAborted).ConfigureAwait(false);
         }
@@ -102,6 +102,20 @@ internal static class QueryEndpoints
         headers["Cross-Origin-Resource-Policy"] = "cross-origin";
         await Results.Stream(content, asset.MediaType, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue(asset.ETag), enableRangeProcessing: true)
             .ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    /// <summary>Whether a grant's preview token is live and what it previews, as it is now, still has the grant's file as the asset's.</summary>
+    private static async Task<bool> PreviewShowsAsync(HttpContext context, Guid id, Aronia.Media.PreviewAssetGrant grant)
+    {
+        var services = context.RequestServices;
+        var token = await services.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>().LivePreviewTokenAsync(grant.TokenId, context.RequestAborted).ConfigureAwait(false);
+        if (token?.SiteId is not { } siteId || services.GetRequiredService<SchemaRegistry>().FindServedSite(siteId) is not { } site)
+        {
+            return false;
+        }
+        var access = Aronia.Reading.ReadScopes.AccessOf(token, siteId);
+        return await services.GetRequiredService<QueryEngine>()
+            .ShowsAssetFileAsync(new ReadScope(access.Source, site, access.Reader) { Preview = true }, id, grant.Sha256, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -166,8 +180,8 @@ internal static class QueryEndpoints
     {
         var row = await PreviewTokenAsync(context, token).ConfigureAwait(false);
         var limits = context.RequestServices.GetRequiredService<PreviewStreamLimits>();
-        using var lease = limits.TryAcquire(row.Id) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
-            "Too many preview streams are open (for this preview token, or on this host).", "Close other preview tabs, or try again shortly.");
+        using var lease = limits.TryAcquire(row) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
+            "Too many preview streams are open (for this preview token, for the person who made it, or on this host).", "Close other preview tabs, or try again shortly.");
         var clock = context.RequestServices.GetRequiredService<TimeProvider>();
         var signals = context.RequestServices.GetRequiredService<Aronia.Storage.IWakeSignals>();
         var authenticator = context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>();
@@ -572,12 +586,15 @@ internal static class QueryEndpoints
     }
 
     /// <summary>An <see cref="IBufferWriter{T}"/> over a rented array: it grows by renting a larger one and returns each one when done.</summary>
-    private sealed class PooledBufferWriter(int initialCapacity) : IBufferWriter<byte>, IDisposable
+    internal sealed class PooledBufferWriter(int initialCapacity) : IBufferWriter<byte>, IDisposable
     {
         private byte[] _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
         private int _written;
 
         public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+
+        /// <summary>Forgets what was written and keeps the array.</summary>
+        public void Clear() => _written = 0;
 
         public void Advance(int count) => _written += count;
 

@@ -117,6 +117,14 @@ public sealed class M20AFixTests
             r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "members");
         })).Expect(HttpStatusCode.OK).Json;
         Assert.Contains(cars, found["items"]!.AsArray().Select(i => (string)i!["id"]!));
+
+        // The migration that narrows pages stored too wide corrects the chunks as well.
+        foreach (var table in new[] { "entries", "published_documents", "search_documents", "vector_chunks" })
+        {
+            await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET {(table == "entries" ? "effective_visibility" : "visibility")} = 'public' WHERE {(table == "entries" ? "id" : "entry_id")} = $1::uuid", cars);
+        }
+        await Database.ExecuteAsync(host, "SET search_path TO aronia; " + Postgres.Migrator.Migrations.Single(m => m.Name.EndsWith("_live_page_visibility", StringComparison.Ordinal)).Sql);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid AND visibility <> 'members'", cars));
     }
 
     /// <summary>

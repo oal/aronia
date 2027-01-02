@@ -411,6 +411,7 @@ internal static class RedirectReads
         var names = await ActorNames.LoadAsync(ctx, redirects.Select(r => r.Row.LastEditBy.Id), ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, [.. redirects.Select(r => r.Row.Id)], ct).ConfigureAwait(false);
         var chains = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        var reads = new ChainReads(ctx);
         var items = new List<RedirectItem>();
         foreach (var redirect in redirects)
         {
@@ -424,7 +425,7 @@ internal static class RedirectReads
                     Deleted = redirect.Shown.Entry.Lifecycle == "active" ? null : true,
                     Leases = [.. leases[redirect.Row.Id]],
                 },
-                Rights = await EntryLimits.RightsAsync(ctx, redirect.InLayer, null, ct, chains).ConfigureAwait(false),
+                Rights = await EntryLimits.RightsAsync(ctx, redirect.InLayer, null, ct, chains, reads).ConfigureAwait(false),
             });
         }
         return items;

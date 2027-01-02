@@ -26,8 +26,9 @@ Options, SiteReader queries, built-in components, page results, and build diagno
 | `VisitorScheme` | none | Authentication scheme visitors sign in with. A restricted page a visitor cannot access responds with its challenge (when signed out) or forbid (when not in an allowed group). Without it, the host returns a plain `401` or `403`. |
 | `OnRestricted` | none | Handles restricted pages directly for a custom "sign in to read this" page, given `ResolvedRestricted` (`SignedIn`, `Visibility`). The response is `private, no-store` unless you set a `private` header of your own. It is never public. |
 | `HiddenFromSearch` | none | Callback taking `(SiteReader, CancellationToken)` and returning entry IDs hidden from search engines, omitted from `sitemap.xml`. Called once per locale. Also add `<PageHead NoIndex>` on those pages. |
-| `SiteName` | none | The site's name in the pages' structured data. |
-| `Organization` | none | Publisher of the site, as a schema.org `Organization` `JsonObject`, in structured data. |
+| `SiteName` | none | The site's name in the pages' structured data, including the root breadcrumb, and as `og:site_name`. |
+| `Organization` | none | Publisher of the site, as a schema.org `Organization` `JsonObject`, in structured data. String `url`, `logo` and `image` values are made absolute on the page's origin. |
+| `DefaultShareImage` | none | Site-wide share image (`ShareImage`) used by `<PageHead>` when the page has no `Image`. |
 | `StructuredData` | `true` | Whether pages include a JSON-LD graph. Set to `false` if the site writes its own. |
 | `CacheControl` | `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60` | `Cache-Control` for tagged public pages, redirects, 404s, and 410s. Untagged responses get `no-store`. Shorten `s-maxage` when no webhook purges the CDN. Preview and visitor pages are never public, even if a page or endpoint sets a public header. |
 | `ContentSecurity` | none | Allowed external sources sent as `Content-Security-Policy`. Pass `new() { Scripts = ["https://plausible.io"] }` or `new()` to allow only the site. Also supports `Styles`, `Images`, `Media`, `Fonts`, `Connect`, `Frames`, and `Forms`. The starter sets this. See [the site's own headers](/docs/how-to/cms-hostname#the-site-s-own-headers). |
@@ -57,7 +58,7 @@ A layout (`LayoutComponentBase`) is not a `SiteComponent`. Inject `SiteRequest` 
 
 ## Typed queries
 
-`Site` reads the site as the request's visitor sees it, or as the preview shows it. Every read adds its cache tags to the page's `Cache-Tag` header, including missing items that might be published later. Within the 200-tag budget (`Aronia:Cache:MaxTags`), a publish purges only the pages that read the changed content. Over that budget, the header collapses to the site's `s:` and `x:` catch-all tags, and a publish purges the whole site.
+`Site` reads the site as the request's visitor sees it, or as the preview shows it. Every read adds its [cache tags](/docs/ref/cache-headers) to the page's `Cache-Tag` header, including missing items that might be published later. Within the 200-tag budget (`Aronia:Cache:MaxTags`), a publish purges only the pages that read the changed content. Over that budget, the header collapses to the site's `s:` and `x:` catch-all tags, and a publish purges the whole site.
 
 | Method | What it reads |
 | --- | --- |
@@ -200,14 +201,14 @@ Queries and reads pass includes as arguments, such as `Site.Query<Post>().Includ
 | --- | --- |
 | `<SiteHead />` | Goes in `App.razor`'s `<head>`. Renders `<PageHead>` output, Blazor's `PageTitle` and `HeadContent`, and structured data. |
 | `<PageView DefaultLayout="..." />` | Goes in `App.razor`'s `<body>`. Renders the page's template (or the 404, error, or app page) in its layout, and the preview overlay when in preview. |
-| `<PageHead Title Description Canonical NoIndex XDefault Image>` | Sets the page's title, description, canonical URL, `hreflang` alternates, [share image](/docs/ref/razor#share-images) (`Image`), and `noindex`. Previews, non-production environments, off-origin hosts, and all 4xx and 5xx statuses get `noindex` automatically. The last `<PageHead>` rendered wins. |
+| `<PageHead Title Description Canonical NoIndex XDefault Image Type ShareTitle>` | Sets the page's title, description, canonical URL, `hreflang` alternates, [share image](/docs/ref/razor#share-images) (`Image`), `Type` (default `website`), `ShareTitle` (`og:title` override), and `noindex`. Previews, non-production environments, off-origin hosts, and all 4xx and 5xx statuses get `noindex` automatically. The last `<PageHead>` rendered wins. |
 | `<RichTextView Value Field Class>` | Renders a rich-text field as HTML, with embedded components rendered by their views. `<Node>` overrides a block type, and `<Mark>` overrides a mark. A link mark exposes `Href`, `Title`, and `NewTab`. |
 | `<ComponentList Items Field>`, `<ComponentItem Value Field>` | Renders a component field's items (or single component) with their views. `Field` enables visual editing on the page. |
 | `<Picture Source Preset Sizes Alt Priority Class>` | Renders an image as a responsive `<picture>` in the model's formats and the host's widths, with size, alt text, and focal point. An SVG renders as an `<img>`. Extra attributes pass through to the element. |
 | `<SiteStatistics />` | Placed at the end of `<body>` in `App.razor`. Records page views and 404s on hosts with [statistics](/docs/how-to/statistics) enabled. |
 | `<SearchStatistics Term Locale Results>` | Wraps search results, with `data-aronia-entry` on each item. Records the search term, result count, and clicked result. |
 
-On `<PageHead>`, `Canonical` replaces the page's own URL. A query string such as `?after=...` or `?page=2` appends to the page's path, and a path or full URL works too. Child content adds extra tags such as additional Open Graph tags or a feed link.
+On `<PageHead>`, `Canonical` replaces the page's own URL. A query string such as `?after=...` or `?page=2` appends to the page's path, and a path or full URL works too. Child content adds extra tags such as other Open Graph tags or a feed link.
 
 `<Node>` overrides block rendering, such as highlighting code blocks with a custom `CodeBlockView` component:
 
@@ -245,7 +246,9 @@ On `<PageHead>`, `Canonical` replaces the page's own URL. A query string such as
 
 `NotFoundTemplate` and `ErrorTemplate` define the site's 404 and error pages. Any component inheriting one is picked up automatically. `NotFoundTemplate.Gone` reports whether something was once published at the path. `ErrorTemplate.TraceId` holds the identifier logged by the host. The error page is shown outside development and should not read content, because reading may be what failed.
 
-Structured data is on by default. Every entry page with an absolute canonical URL gets a JSON-LD graph of the site and page. A canonical URL is absolute when a configured origin makes it so, or when the page's own canonical URL is already absolute. Without an absolute canonical URL, no graph is emitted. A template adds what the page is about by overriding `JsonLd(JsonLdContext context)` with schema.org nodes, placing the main node first. Null and empty values are omitted.
+Structured data is on by default. Every entry page with an absolute canonical URL gets a JSON-LD graph of the site and page. A canonical URL is absolute when a configured origin makes it so, or when the page's own canonical URL is already absolute. Without an absolute canonical URL, no graph is emitted. A template adds what the page is about by overriding `JsonLd(JsonLdContext context)` with schema.org nodes, placing the main node first.
+
+Component views add nodes to the same graph by overriding `JsonLd(JsonLdContext context)` on `ComponentView<T>`. Their nodes follow the template's in document order: a view's own nodes, then its nested views in render order, then the next sibling's. A view that isn't rendered adds nothing, and a component view's nodes never become what the page is about. Nodes with the same `@id` merge, later winning. Null and empty values are omitted. The breadcrumb list ends with the entry's title, and its root uses `SiteName` when set; `WebPage.name` is the page's title.
 
 ### Share images
 
@@ -259,7 +262,7 @@ Structured data is on by default. Every entry page with an absolute canonical UR
 
 It returns `null` (and `<PageHead>` writes no share image tags) when the field is empty, when the file is an SVG or another type the host does not transform, or when the preset allows neither JPEG nor PNG. Passing a preset name not in the model throws.
 
-`<PageHead>` writes `og:image`, `og:image:alt`, `og:image:width`, `og:image:height`, and `twitter:card` using an absolute URL on the content locale's origin (`Page.Page.Locale`, falling back to the request locale). That origin comes from `Aronia:Sites:{site}:Origin`, or `Aronia:Sites:{site}:Locales:{content-locale}:Origin` with a host per locale. A site with no configured origin gets no share image tags, even in development.
+`<PageHead>` writes `og:title`, `og:description`, `og:type` (default `website`), `og:url`, and `og:site_name` (when `SiteName` is set) on every page; `ShareTitle` replaces the document title in `og:title`, and `Type=""` omits `og:type`. With an image it also writes `og:image`, `og:image:alt`, `og:image:width`, `og:image:height`, and `twitter:card` using an absolute URL on the content locale's origin (`Page.Page.Locale`, falling back to the request locale). That origin comes from `Aronia:Sites:{site}:Origin`, or `Aronia:Sites:{site}:Locales:{content-locale}:Origin` with a host per locale. A site with no configured origin gets no share image tags, even in development. When `Image` is not set, the site's `DefaultShareImage` is used.
 
 Templates and component views inherit `ShareImageOf`, while other components call it on an injected `SiteRequest`. For an image outside the CMS, pass `new ShareImage("/share.jpg", "A jar of jam", 1200, 630)`. JavaScript front ends have the matching helper [`shareImageOf`](/docs/ref/js).
 

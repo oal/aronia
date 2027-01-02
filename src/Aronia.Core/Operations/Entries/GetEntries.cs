@@ -67,7 +67,7 @@ internal sealed class GetEntriesHandler : IOperationHandler<GetEntries, EntryRea
             foreach (var locale in entries.TryGetValue(id, out var entry) ? LocalesOf(ctx, entry) : [])
             {
                 var fields = entry!.CurrentFields(locale);
-                named.UnionWith(ReferenceExpander.Unexpanded(ctx.Schema, entry.Type, fields, null, null, ReferenceExpander.MaxShared).Select(r => r.Id));
+                named.UnionWith(ReferenceExpander.Unexpanded(ctx.Schema, entry.Type, fields, null, ReferenceExpander.MaxShared).Select(r => r.Id));
                 reads.Add((entry, locale, fields));
                 room -= sizes.GetValueOrDefault(id);
             }

@@ -615,6 +615,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 {
                     // The draft as it stood goes to autosave; the merged view, including the unknown fields this layer
                     // carries, is written over it.
+                    Forking.RecordSharedWriter(ctx, changeset.Id, part.SharedInChangeset!);
                     var writePart = part with { Draft = part.Draft with { Bases = (JsonObject)take.MergedBases.DeepClone() } };
                     merged.Add(new DraftCompletion.PartWrite(writePart, take.MergedRaw, take.ViewChanged, take.ViewChanged)
                     {

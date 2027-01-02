@@ -13,7 +13,7 @@ Declare a second site, configure its URLs, and serve both sites with preview fro
 
 This guide shows how to add a second site to a single-site project: a help center at `help.example.com` beside a shop at `www.example.com`, sharing the same install, team, and front end. If you aren't sure whether the second site belongs in this install or a separate one, read [Sites](/docs/topics/sites) first.
 
-You need a project with a working site and front end, such as one made with `dotnet new aronia`.
+You need a project with a working site and front end, such as one made with `aronia new`.
 
 ## 1\. Declare the site in the model
 
@@ -64,7 +64,7 @@ builder.AddAronia(cms => cms
 
 ## 3\. Give each site its addresses
 
-A front end distinguishes sites by host name, so each site needs its own origin in every environment. Because `dotnet aronia dev` sets an origin only when a model has one site, and Aspire's `WithAronia` sets it only for the site you specify, configure both sites in `appsettings.Development.json`. Subdomains under `localhost`, such as `help.localhost`, resolve to your local machine in browsers:
+A front end distinguishes sites by host name, so each site needs its own origin in every environment. Because `dotnet aronia dev` sets an origin only when a model has one site, and Aspire's [`WithAronia`](/docs/how-to/aspire#wire-a-front-end) sets it only for the site you specify, configure both sites in `appsettings.Development.json`. Subdomains under `localhost`, such as `help.localhost`, resolve to your local machine in browsers:
 
 > **Razor**
 >
@@ -225,7 +225,7 @@ Publish the page, and the site becomes reachable at its origin.
 
 For other frameworks, resolve the site with `siteOfRequest(cms, request, { preview })` from `@aronia-cms/preview` and create a site-scoped client with `cms.forSite(site)`. See the [JavaScript packages reference](/docs/ref/js).
 
-Read tokens (`arr_…`), used for members-only content or private sites, are scoped to a single site, so a front end using one can read only that site.
+[Read tokens](/docs/how-to/restrict-content#read-tokens) (`arr_…`), used for members-only content or private sites, are scoped to a single site, so a front end using one can read only that site.
 
 ## 7\. Give people access
 

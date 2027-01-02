@@ -667,7 +667,7 @@ public sealed record ExtractComponent : IOperation<ComponentResult>, IValidatabl
     Summary = "Replace a shared component reference with an embedded copy of the shared component's fields, keeping the key. The shared entry stays as it is.")]
 [HttpEndpoint("POST", "entries/{entry}/components/{key}/inline")]
 [OperationExample("Embed a shared hero", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "key": "Mx91", "locale": "en" }""")]
-[OperationReasons(NotFoundReason.Entry, NotFoundReason.Component, UsageReason.NotSupported, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased)]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Component, UsageReason.NotSupported, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InlineComponent : IOperation<ComponentResult>, IValidatableOperation
 {

@@ -13,7 +13,8 @@ import {
   type TableCellNode,
   type TableHeaderNode,
 } from "@aronia-cms/richtext";
-import { componentEdit, viewFor, type ComponentViewProps, type Edit, type EditableEntry } from "@aronia-cms/preview";
+import type { JsonLdContext, JsonLdInput, JsonLdPieces } from "@aronia-cms/client";
+import { componentEdit, viewFor, type ComponentViewProps, type Edit, type EditableComponent, type EditableEntry } from "@aronia-cms/preview";
 import { usePreview } from "./preview.js";
 
 /** What an embedded component's view gets: what a component list gives it (`ComponentViewProps`), and the node (type, a shared component's ref). */
@@ -21,8 +22,53 @@ export interface RichTextComponentProps<C extends ComponentLike> extends Compone
   node: ComponentNode<C>;
 }
 
+/** What a rich-text component view's `jsonLd` gets: its fields, the page's JSON-LD context, and the component it is for (with its key, type, sys and fields, as in a list). */
+export type RichTextComponentJsonLd<C extends ComponentLike> = (fields: C["fields"], context: JsonLdContext, component: C & EditableComponent) => ReturnType<JsonLdPieces>;
+
+/** A rich-text component view: a React component for one component type embedded in rich text, which may add nodes to the page's structured data with `jsonLd`. */
+export type RichTextComponent<C extends ComponentLike> = ComponentType<RichTextComponentProps<C>> & { jsonLd?: RichTextComponentJsonLd<C> };
+
 /** One React component per component type the field allows: a missing one is a type error, null leaves the type out on purpose. */
-export type RichTextComponents<C extends ComponentLike> = { [K in C["type"]]: ComponentType<RichTextComponentProps<Extract<C, { type: K }>>> | null };
+export type RichTextComponents<C extends ComponentLike> = { [K in C["type"]]: RichTextComponent<Extract<C, { type: K }>> | null };
+
+/**
+ * Gives a rich-text component view its `jsonLd`, for the template's `componentJsonLd` to collect with
+ * `richTextComponentJsonLd()`. A view can also set `View.jsonLd = ...` directly; this keeps the type.
+ */
+export function defineRichTextComponentView<C extends ComponentLike>(
+  component: ComponentType<RichTextComponentProps<C>>,
+  jsonLd: RichTextComponentJsonLd<C>,
+): RichTextComponent<C> {
+  return Object.assign(component, { jsonLd });
+}
+
+/**
+ * The nodes the embedded component views in a rich-text value add to the page's structured data, in document order:
+ * each top-level component's view's `jsonLd(fields, context, component)` is called like a component view's in a list,
+ * with the node's key, type, sys and fields as the component. Components without fields, without a view or without
+ * `jsonLd` add nothing.
+ */
+export function richTextComponentJsonLd<C extends ComponentLike>(
+  value: RichTextValue<C> | null | undefined,
+  components: Readonly<Record<string, { readonly jsonLd?: RichTextComponentJsonLd<any> } | ((...args: never[]) => unknown) | null | undefined>>,
+  context: JsonLdContext,
+): JsonLdInput[] {
+  const nodes: JsonLdInput[] = [];
+  for (const block of value?.content ?? []) {
+    if (block.type !== "component" || !block.attrs.fields) continue;
+    const attrs = block.attrs;
+    const view = viewFor(components as Record<string, { readonly jsonLd?: RichTextComponentJsonLd<any> } | null | undefined>, attrs.componentType) as
+      | { readonly jsonLd?: RichTextComponentJsonLd<any> }
+      | null;
+    const component = { key: attrs.key, type: attrs.componentType, sys: attrs.sys ?? { ref: attrs.ref ?? null }, fields: attrs.fields } as C & EditableComponent;
+    const given = view?.jsonLd?.(attrs.fields, context, component);
+    const pieces = (Array.isArray(given) ? given : [given]) as readonly (JsonLdInput | null | undefined)[];
+    for (const piece of pieces) {
+      if (piece) nodes.push(piece);
+    }
+  }
+  return nodes;
+}
 
 /** Overrides for marks: each gets the mark and the rendered text inside it. */
 export type RichTextMarks = { [K in Mark["type"]]?: ComponentType<{ mark: Extract<Mark, { type: K }>; children: ReactNode }> };

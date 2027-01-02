@@ -107,24 +107,44 @@ internal static class Sql
             x.Bytes != y.Bytes ? x.Bytes.CompareTo(y.Bytes) : string.CompareOrdinal(x.Name, y.Name);
     }
 
+    /// <summary>Sorts an object's properties. Most objects have a few (a rich-text node has three), and the library's sort allocates for each call.</summary>
+    private static void Sort<T>(Span<T> properties, IComparer<T> comparer)
+    {
+        if (properties.Length > 16)
+        {
+            properties.Sort(comparer);
+            return;
+        }
+        for (var i = 1; i < properties.Length; i++)
+        {
+            var property = properties[i];
+            var at = i;
+            for (; at > 0 && comparer.Compare(properties[at - 1], property) > 0; at--)
+            {
+                properties[at] = properties[at - 1];
+            }
+            properties[at] = property;
+        }
+    }
+
     private static string Ordered(JsonElement element, int capacity)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(capacity);
+        using var buffer = new RentedBuffer(capacity);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             Write(writer, element);
         }
-        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return System.Text.Encoding.UTF8.GetString(buffer.Written);
     }
 
     private static string Ordered(JsonNode? node)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(256);
+        using var buffer = new RentedBuffer();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             Write(writer, node);
         }
-        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return System.Text.Encoding.UTF8.GetString(buffer.Written);
     }
 
     private static void Write(Utf8JsonWriter writer, JsonElement element)
@@ -174,7 +194,7 @@ internal static class Sql
                 {
                     properties[index++] = new JsonPropertyValue(property.Name, property.Value, Encoding.UTF8.GetByteCount(property.Name));
                 }
-                Array.Sort(properties, 0, count, JsonPropertyComparer.Instance);
+                Sort(properties.AsSpan(0, count), JsonPropertyComparer.Instance);
                 for (var i = 0; i < count; i++)
                 {
                     writer.WritePropertyName(properties[i].Name);
@@ -198,9 +218,10 @@ internal static class Sql
                 break;
             case JsonArray a:
                 writer.WriteStartArray();
-                foreach (var item in a)
+                // By index, here and below: a foreach over a JsonArray or a JsonObject boxes its enumerator.
+                for (var i = 0; i < a.Count; i++)
                 {
-                    Write(writer, item);
+                    Write(writer, a[i]);
                 }
                 writer.WriteEndArray();
                 break;
@@ -218,23 +239,21 @@ internal static class Sql
         writer.WriteStartObject();
         if (o.Count == 1)
         {
-            foreach (var (key, value) in o)
-            {
-                writer.WritePropertyName(key);
-                Write(writer, value);
-            }
+            var (key, value) = o.GetAt(0);
+            writer.WritePropertyName(key);
+            Write(writer, value);
         }
         else if (o.Count > 1)
         {
             var properties = System.Buffers.ArrayPool<NodeProperty>.Shared.Rent(o.Count);
             try
             {
-                var index = 0;
-                foreach (var (key, value) in o)
+                for (var i = 0; i < o.Count; i++)
                 {
-                    properties[index++] = new NodeProperty(key, value, Encoding.UTF8.GetByteCount(key));
+                    var (key, value) = o.GetAt(i);
+                    properties[i] = new NodeProperty(key, value, Encoding.UTF8.GetByteCount(key));
                 }
-                Array.Sort(properties, 0, o.Count, NodePropertyComparer.Instance);
+                Sort(properties.AsSpan(0, o.Count), NodePropertyComparer.Instance);
                 for (var i = 0; i < o.Count; i++)
                 {
                     writer.WritePropertyName(properties[i].Name);
@@ -313,17 +332,25 @@ internal static class Sql
 
     public static SqliteParameter UuidArray(IEnumerable<Guid> values)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(values is ICollection<Guid> collection ? 2 + collection.Count * 38 : 32);
-        using (var writer = new Utf8JsonWriter(buffer))
+        var all = values as IReadOnlyCollection<Guid> ?? [.. values];
+        if (all.Count == 0)
         {
-            writer.WriteStartArray();
-            foreach (var value in values)
-            {
-                writer.WriteStringValue(value);
-            }
-            writer.WriteEndArray();
+            return Of("[]");
         }
-        return Of(Encoding.UTF8.GetString(buffer.WrittenSpan));
+        // ["id","id"]: each id with its quotes and the bracket or comma before it, then the last bracket.
+        return Of(string.Create((all.Count * 39) + 1, all, static (text, ids) =>
+        {
+            var at = 0;
+            foreach (var id in ids)
+            {
+                text[at] = at == 0 ? '[' : ',';
+                text[at + 1] = '"';
+                id.TryFormat(text[(at + 2)..], out _);
+                text[at + 38] = '"';
+                at += 39;
+            }
+            text[at] = ']';
+        }));
     }
 
     public static Guid? GetUuid(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);
@@ -334,9 +361,9 @@ internal static class Sql
 
     public static DateTimeOffset? GetTimeOrNull(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetTime(ordinal);
 
-    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetFieldValue<byte[]>(ordinal).AsSpan())!.AsObject();
+    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetUtf8(ordinal))!.AsObject();
 
-    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetFieldValue<byte[]>(ordinal).AsSpan())!.AsArray();
+    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => StoredJson.Parse(reader.GetUtf8(ordinal))!.AsArray();
 
     public static string[] GetTexts(this SqliteDataReader reader, int ordinal) => [.. reader.GetArray(ordinal).Select(v => (string)v!)];
 

@@ -26,7 +26,8 @@ The third.
 
 - Two people cannot write in the same formatted text at once.
 - Every replica reads the event log for its own streams. No replica needs to know another's connections.
-- Access is checked for each connection when a hint is sent, not only when the stream opens. A revoked token ends its stream.
+- Each hint is filtered when it is sent, by the access its connection had when last checked. It is checked again every 30 seconds, so
+  hints can go on for that long after a role is lost or a token revoked. A revoked token then ends its stream.
 - A stream that was cut resumes from the last event it had. One that missed too much is told to read everything again.
 - A browser's tabs share one stream, since the host limits how many a token and a replica have. Without a stream the admin reads again
   every 30 seconds.

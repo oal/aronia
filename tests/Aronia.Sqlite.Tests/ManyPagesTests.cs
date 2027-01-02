@@ -271,8 +271,11 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
     }
 
     /// <summary>The steps of every statement the connection keeps prepared, which count from zero again. The driver doesn't show its statements.</summary>
-    internal static Dictionary<string, int> Steps(SqliteDb db) => Statements(db).ToDictionary(s => s.Key, s =>
-        Prepared(s.Value).Sum(p => raw.sqlite3_stmt_status(p.Statement, raw.SQLITE_STMTSTATUS_VM_STEP, 1)), StringComparer.Ordinal);
+    internal static Dictionary<string, int> Steps(SqliteDb db) => Count(db, raw.SQLITE_STMTSTATUS_VM_STEP);
+
+    /// <summary>As <see cref="Steps"/>, another of SQLite's counters of a statement.</summary>
+    internal static Dictionary<string, int> Count(SqliteDb db, int counter) => Statements(db).ToDictionary(s => s.Key, s =>
+        Prepared(s.Value).Sum(p => raw.sqlite3_stmt_status(p.Statement, counter, 1)), StringComparer.Ordinal);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_statements")]
     private static extern ref Dictionary<string, SqliteCommand> Statements(SqliteDb db);

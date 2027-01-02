@@ -792,6 +792,53 @@ describe("structured data in the head", () => {
     expect(graphOf(seoHead(page, {}))).toBeUndefined();
   });
 
+  it("adds the component views' nodes after the template's, and none of them is the main entity", () => {
+    const head = seoHead(page, {
+      baseUrl: "https://www.example.com",
+      jsonLd: () => ({ "@type": "Event", name: "Opening" }),
+      componentJsonLd: () => [
+        { "@type": "VideoObject", name: "Video" },
+        { "@type": "Dataset", name: "Benchmarks" },
+      ],
+    });
+    expect(graphOf(head)).toMatchObject([
+      { "@type": "WebSite" },
+      { "@type": "WebPage" },
+      { "@type": "Event", "@id": "https://www.example.com/#event", mainEntityOfPage: { "@id": "https://www.example.com/" } },
+      { "@type": "VideoObject", "@id": "https://www.example.com/#videoobject" },
+      { "@type": "Dataset", "@id": "https://www.example.com/#dataset" },
+    ]);
+    const componentOnly = graphOf(seoHead(page, {
+      baseUrl: "https://www.example.com",
+      componentJsonLd: () => ({ "@type": "VideoObject", name: "Video" }),
+    }));
+    expect(componentOnly).toMatchObject([
+      { "@type": "WebSite" },
+      { "@type": "WebPage" },
+      { "@type": "VideoObject", "@id": "https://www.example.com/#videoobject" },
+    ]);
+    expect(componentOnly?.[2]).not.toHaveProperty("mainEntityOfPage");
+  });
+
+  it("forwards a template's componentJsonLd through pageHead to seoHead", () => {
+    const template: Template<Schema, "landingPage"> = Object.assign(() => null, {
+      jsonLd: () => ({ "@type": "Event", name: "Opening" }),
+      componentJsonLd: () => [
+        { "@type": "VideoObject", name: "Video" },
+        { "@type": "Dataset", name: "Benchmarks" },
+      ],
+    });
+    const templates = defineTemplates<Schema>()({ landingPage: template });
+    const head = seoHead(page, { ...pageHead<Schema>(templates, page), baseUrl: "https://www.example.com" });
+    expect(graphOf(head)).toMatchObject([
+      { "@type": "WebSite" },
+      { "@type": "WebPage" },
+      { "@type": "Event", "@id": "https://www.example.com/#event", mainEntityOfPage: { "@id": "https://www.example.com/" } },
+      { "@type": "VideoObject", "@id": "https://www.example.com/#videoobject" },
+      { "@type": "Dataset", "@id": "https://www.example.com/#dataset" },
+    ]);
+  });
+
   it("is escaped by the router's script", () => {
     const head = seoHead(page, { title: "</script><script>alert(1)</script>", baseUrl: "https://www.example.com" });
     const root = createRootRoute({ head: () => head, component: () => <HeadContent /> });

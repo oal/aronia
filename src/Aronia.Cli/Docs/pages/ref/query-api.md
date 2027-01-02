@@ -179,7 +179,7 @@ Pass `since=latest` to start at the current end of the log instead of draining i
 | `where` | Filter using [listing `where` syntax](/docs/ref/query-api#filtering-where), such as `where[ancestor]=<id>` or `where[publishedOn][gte]=2026-01-01`. |
 | `offset` | Skip this many hits, from `0` to `Aronia:Query:MaxOffset` (`10000` by default). Not with `cursor`. The rules are the [listing's](/docs/ref/query-api#paging). |
 | `count` | Pass `count=exact` to include `total` and `totalKind` (adds a count query). |
-| `mode` | `fts` (default), `semantic`, or `hybrid` (reciprocal-rank fusion of full-text and vector similarity). `semantic` and `hybrid` need `AddVectorSearch()` in `Aronia.Search.Vector`, PostgreSQL with pgvector, an embedding provider, model, and dimensions. Without the package or a ready index they return `notSupported`. Only exhausted query-embedding budgets on a ready vector host fall back to `fts` (`Aronia-Search-Fallback: fts`). |
+| `mode` | `fts` (default), `semantic`, or `hybrid` (reciprocal-rank fusion of full-text and vector similarity). `semantic` and `hybrid` need [`AddVectorSearch()`](/docs/how-to/semantic-search) in `Aronia.Search.Vector`, PostgreSQL with pgvector, an embedding provider, model, and dimensions. Without the package or a ready index they return `notSupported`. Only exhausted query-embedding budgets on a ready vector host fall back to `fts` (`Aronia-Search-Fallback: fts`). |
 | `snippet` | Pass `snippet=true` to attach `meta.snippet` to each item: `{ "text", "matches": [{ "start", "end" }] }` (UTF-16 offsets), plus `section` only when the match is in a rich-text field with a heading above it; `meta.snippet` is `null` when the hit has no snippet. |
 
 With `count=exact`, `total` is the number of hits a reader can page through and `totalKind` says how complete it is:
@@ -253,7 +253,7 @@ Send canonical JSON (sorted object keys, no extra whitespace) on `GET /api/query
 
 Unsigned image transforms allow a named `preset` (with optional `w` bucket and `fmt` from the preset's formats) or a configured width bucket `w` (with `fmt=avif`, `webp`, or `jpeg`) and `dpr` up to `2`, never enlarging the source. When the AVIF encoding budget is full, WebP is served with `Aronia-Transform-Fallback: webp`.
 
-Signed transforms (`sig`, created server-side) enable arbitrary `h`, `fit` (`cover`, `contain`, `fill`, `inside`), `fmt=png`, `q` (1–100), `dpr=3`, and focal-point overrides (`fp=x,y`).
+[Signed transforms](/docs/how-to/signed-image-urls) (`sig`, created server-side) enable arbitrary `h`, `fit` (`cover`, `contain`, `fill`, `inside`), `fmt=png`, `q` (1–100), `dpr=3`, and focal-point overrides (`fp=x,y`).
 
 Restricted assets (an asset whose own visibility is not public) are served only on a URL carrying the short-lived `access` signature, with `private, max-age=<time left on the grant>`. The grant runs to the end of the next hour.
 

@@ -86,6 +86,12 @@ export interface AroniaMiddlewareOptions {
   previewPath?: string;
   /** Where the revalidate endpoint is mounted. Default `/__aronia/revalidate`. */
   revalidatePath?: string;
+  /**
+   * The site's own public origins (`https://www.example.com`), for a server behind a proxy whose request URL is an
+   * internal address (docs/spec/07-frontend.md#entering-preview, docs/spec/14-forms.md). The preview entry and
+   * `POST /__aronia/form` accept these origins in their same-origin checks; `X-Forwarded-Host` is never trusted.
+   */
+  publicOrigins?: readonly string[];
   /** Mark the preview cookie Secure. Default true (browsers treat http://localhost as secure). */
   secureCookie?: boolean;
   /** The response header that carries cache tags. Default `Cache-Tag`. */
@@ -420,6 +426,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       ...(options.forms.messages !== undefined ? { messages: options.forms.messages } : {}),
       ...(options.forms.timeoutMs !== undefined ? { timeoutMs: options.forms.timeoutMs } : {}),
       ...(options.forms.path !== undefined ? { path: options.forms.path } : {}),
+      ...(options.publicOrigins !== undefined ? { publicOrigins: options.publicOrigins } : {}),
     });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
@@ -585,6 +592,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.publicOrigins !== undefined ? { publicOrigins: options.publicOrigins } : {}),
     });
     if (preview) return preview;
     if (revalidating) {

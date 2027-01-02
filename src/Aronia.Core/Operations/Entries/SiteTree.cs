@@ -361,6 +361,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         }
         var items = new List<SiteTreeNode>();
         var chains = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        var reads = new ChainReads(ctx);
         foreach (var (row, depth, parent) in page)
         {
             if (!inputs.TryGetValue(row.EntryId, out var input))
@@ -389,7 +390,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
                 EffectiveVisibility = VisibilityRule.Parse(effective).Requirements,
                 Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } ownRule ? ownRule.ToNames() : null,
                 VisibilityChanged = loaded.VisibilityChange is { } change && change != loaded.Entry.Visibility,
-                Rights = await EntryLimits.RightsAsync(ctx, loaded, summary.Locale, ct, chains).ConfigureAwait(false),
+                Rights = await EntryLimits.RightsAsync(ctx, loaded, summary.Locale, ct, chains, reads).ConfigureAwait(false),
             });
         }
         return new SiteTree(site.Id, layer, items, more && nextPath is not null ? EncodeCursor(nextPath, fingerprint) : null)

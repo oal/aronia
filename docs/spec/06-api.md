@@ -192,7 +192,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `drafts.discard` | Write (destructive) | `POST /entries/{entry}/drafts/discard` (`changeset`, `target`, `locale` (`invariant` or a locale; every part with changes when left out); each part's draft becomes a checkpoint first (reason `discard`), so `entries.restoreVersion` brings it back; the shared draft goes back to what is published (an unpublished part keeps an empty draft); an entry the changeset created is `usage`/`badInput` (remove it with `changesets.removeEntry`); nothing to discard is `not_found`/`draft`; writes `entry.draftDiscarded`; an agent confirms the dry run) |
 | `drafts.lease` | Write | `POST /entries/{entry}/leases` (`field`, `locale`, `changeset`, `target`, `takeOver`; takes or renews the caller's [edit lease](13-admin.md#edit-leases) on a top-level `field`, or on the variant and invariant part without one; `held: false` names the holder in `lease` and all conflicts in `others`; `takeOver: true` takes them over and writes `draft.leaseTakenOver`; `renewAfter` seconds) |
 | `drafts.releaseLease` | Write | `POST /entries/{entry}/leases/release` (`field`, `locale`, `changeset`, `target`; `released` only for the caller's own live lease) |
-| `live.stream` | Read | `GET /live` (`since` or `Last-Event-ID`; [hints](13-admin.md#live-updates) as server-sent events, never content, [09](09-security.md#audit); `reset` for an unknown cursor or too much missed, `expired` when the token stops; at most `Aronia:Live:StreamsPerToken` (4) a token and `Aronia:Live:Streams` (200) a replica; `refused`/`liveOff` without `Aronia:Live:Enabled`) |
+| `live.stream` | Read | `GET /live` (`since` or `Last-Event-ID`; [hints](13-admin.md#live-updates) as server-sent events, never content, [09](09-security.md#audit); `reset` for an unknown cursor or too much missed, `expired` when the token stops; [limited](13-admin.md#live-updates) per token, person and replica; `refused`/`liveOff` without `Aronia:Live:Enabled`) |
 | `presence.list` | Read | `GET /presence` (`entry`, `changeset`; [who is there](13-admin.md#presence), where readable) |
 | `presence.report` | Write | `POST /entries/{entry}/presence` (a form's, every 15 seconds; agents refused) |
 | `presence.leave` | Write | `POST /entries/{entry}/presence/leave` (form close) |
@@ -202,7 +202,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `forms.listSubmissions` | Read | `GET /forms/{form}/submissions` (`form`, `spam`, `handled`, `limit` 1-100 default 20, `cursor`): newest first; `handled` optional; `deleteAt`, `handledBy` (`ActorView`), `summary` (first three non-empty answers: label and first line up to 120 characters, choice labels, no checkboxes) |
 | `forms.getSubmission` | Read | `GET /forms/{form}/submissions/{submission}` (`form`, `submission`): answers, labels, `summary`, `handledBy` (`ActorView`); past, outside or shared: `not_found`/`submission` |
 | `forms.exportSubmissions` | Read | `GET /forms/{form}/submissions/export` (`form`, `spam`): streamed CSV (BOM, ETag): `received`, `locale`, then input columns by key/header; options joined `; `, checkboxes agreed; formula-safe; whole-form grant |
-| `forms.setHandled` | Write | `POST /forms/{form}/submissions/handled` (`form`, `submissions` up to 1 000, `handled` default true): marks or unmarks; ids and count |
+| `forms.setHandled` | Write | `POST /forms/{form}/submissions/handled` (`forms:read` as all below; `form`, `submissions` up to 1 000, `handled` default true): marks or unmarks; ids and count |
 | `forms.setSpam` | Write | `POST /forms/{form}/submissions/spam` (`form`, `submissions`, `spam` default true): sets `delete_at` to the earlier of `normal_delete_at` and 7 days after marking; `LeftSpam` names those that left; ids, count |
 | `forms.deleteSubmissions` | Write (destructive) | `POST /forms/{form}/submissions/delete` (`form`, `submissions`): irreversible; confirm token observes ids and received times; ids, count |
 | `forms.getRecipients` | Read | `GET /forms/{form}/recipients`: emails from `forms_recipients`; whole-form grant; shared or gone is `not_found`/`entry` |
@@ -1859,8 +1859,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `usage`/`badTransform`, and a transform outside the policy without a valid `sig` is `refused`/`signatureRequired`.
   `fp` is the spec's focal-point parameter as `x,y` (each 0–1). `preview`, a grant bound to a preview token,
   serves an asset that isn't published: a read through a preview token appends it to every asset URL it returns, and
-  the endpoint serves the blob it names, under the same policy, `private, no-store`, while the token is live; an
-  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)). *M20-C*:
+  the endpoint serves the blob it names, under the same policy, `private, no-store`, while the token is live and
+  its preview has that blob as the asset's; else `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)). *M20-C*:
   `access`, a restricted asset's signature: a read by a reader who sees the asset appends it to the asset's URL, and the
   file and its transforms are served only with it, `private` until it expires; without it, or with one that doesn't verify
   or has expired, the file is `refused`/`signatureRequired` (403) ([09](09-security.md#visibility-m20)).
@@ -1885,9 +1885,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   drafts or publishing (no changeset) or one of the token's changesets (the event log is queried when `LISTEN/NOTIFY`
   wakes the stream, and every 10 seconds without a wake-up), a keep-alive comment every 15 seconds, and `expired` when
   the token does, or when the token is found revoked (it is authenticated again every 30 seconds; `data` names the
-  reason). At most `Aronia:Query:PreviewStreamsPerToken` (4) streams per token and `Aronia:Query:PreviewStreams` (200)
-  in all are open on a replica; another is `rate_limited`/`tooManyStreams` (429). Framework adapters proxy it to
-  the browser with the token from their HttpOnly cookie.
+  reason). At most `Aronia:Query:PreviewStreamsPerToken` (4) per token, `PreviewStreamsPerPerson` (20) per person
+  and `PreviewStreams` (200) in all are open on a replica; another is `rate_limited`/`tooManyStreams` (429).
+  Framework adapters proxy it with the token from their HttpOnly cookie.
 
 ### Preview stacks, batch and search
 

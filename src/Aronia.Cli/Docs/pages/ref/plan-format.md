@@ -178,7 +178,7 @@ dotnet aronia apply seed/plan.yaml --check --empty
 
 With `empty: true`, stored entries, changesets, changes, and drafts are ignored, and every key and ID must come from the plan itself. Use it for a seed plan that will run against an empty database. `aronia reset` runs this check before deleting anything and deletes nothing if the plan is invalid. `--empty` requires `--check`.
 
-`plans.check` supports up to `Aronia:Plans:CheckStepLimit` steps (`50,000` by default) and a work budget of 1,000,000 JSON nodes for copied and walked values. Over the step limit or budget, it stops with `usage`/`tooComplex`, so split the plan or raise the host limit. Repeated heavy updates on a large entry can exceed the budget. If the step count is within `Aronia:Plans:DryRunStepLimit`, `dotnet aronia apply --dry-run` is an alternative for a budget-only refusal.
+`plans.check` supports up to `Aronia:Plans:CheckStepLimit` steps (`50,000` by default) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's own nodes for copied and walked values. Over the step limit or budget, it stops with `usage`/`tooComplex`, so split the plan or raise the host limit. Repeated heavy updates on a large entry can exceed the budget. If the step count is within `Aronia:Plans:DryRunStepLimit`, `dotnet aronia apply --dry-run` is an alternative for a budget-only refusal.
 
 ```sh
 dotnet aronia apply seed/plan.yaml --check

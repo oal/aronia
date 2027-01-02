@@ -79,7 +79,7 @@ export const resolvePage = createServerFn({ method: "GET" })
 - `private` and `no-store` win over it, so previews, signed-in visitors, and restricted pages are cached as before.
 - Aronia's page caches keep the page no longer than the limit, and send an `Age` header so the CDN doesn't start counting again. The limit holds behind a CDN that counts `Age` (RFC 9111). A CDN that ignores it can keep a page up to twice as long.
 - A copy made before a page had a limit stays for the lifetime it was sent with, up to a year with the default header. Purge the page when you first give it a limit.
-- Passing zero, a negative number, or less than one second disables caching and sends `no-store`. A computed limit, such as the time left until an event, needs no extra check.
+- Passing zero, a negative number, or a duration under one second disables caching and sends `no-store`, or `private, no-store` for private responses. A computed limit, such as the time left until an event, needs no extra check.
 - Set it before the response starts. A later call fails in development and is ignored in production.
 - A prerendered Astro page is a static file, so runtime limits do not reach it. The build warns you to set `export const prerender = false` or rebuild on a schedule.
 
@@ -96,7 +96,7 @@ Configure the CDN to honor origin `Cache-Control` headers and bypass the cache c
 
 | Request type | What to bypass |
 | --- | --- |
-| CMS paths | `/admin`, `/api/authoring`, `/auth`, `/oauth`, `/mcp`, `/.well-known`, and `/__aronia`. Alternatively, host the CMS on its own hostname (such as `cms.example.com`) and exclude that hostname from the CDN. |
+| CMS paths | `/admin`, `/api/authoring`, `/auth`, `/oauth`, `/mcp`, `/.well-known`, and `/__aronia`. Alternatively, [host the CMS on its own hostname](/docs/how-to/cms-hostname) (such as `cms.example.com`) and exclude that hostname from the CDN. |
 | Preview requests | Any request carrying a cookie starting with `aronia_preview` or an `aronia_slot` query parameter. |
 | Signed-in visitors | Any request with your application's sign-in cookie, if your site serves members-only content. |
 | Authenticated Query API requests | Any Query API request with an `Authorization` header, if the CDN sits in front of the Query API. |
@@ -250,7 +250,7 @@ export const onRequest = aroniaMiddleware(cms, {
 
 ## 4\. Keep the visitor's real IP address
 
-Rate limits and sign-in throttles track requests per client IP address. Because every request through a CDN arrives from a CDN edge IP, configure the host to read the visitor's real IP from `X-Forwarded-For` only from trusted hops.
+Rate limits and sign-in throttles track requests per client IP address. Because every request through a CDN arrives from a CDN edge IP, configure the host to read the visitor's real IP from [`X-Forwarded-For`](/docs/how-to/deploy#3-trust-your-reverse-proxy) only from trusted hops.
 
 If the CDN connects directly to the Aronia host, add the CDN's published IP ranges to `KnownNetworks`:
 

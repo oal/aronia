@@ -6,14 +6,14 @@ Add an AI assistant to the admin UI: choose a model, set style guidelines, cap u
 >
 > `Aronia.Assistant` runs inside your host with server-side API keys and content writes only into a changeset under the signed-in user's permissions. It has no tool to publish or approve changes, and its edits count as agent work for approval policies.
 >
-> - Check data handling [before you start](/docs/how-to/assistant#before-you-start): user prompts and readable content go to your model provider, while `[PersonalData]` fields are stripped by default on a best-effort basis.
+> - Check data handling [before you start](/docs/how-to/assistant#before-you-start): user prompts and readable content go to your model provider, while `[PersonalData]` fields are stripped by default on a best-effort basis, though they can still appear in titles or slugs.
 > - Call `AddAssistant()` alongside `AddAdmin()` and configure at least one model under `Aronia:Assistant:Models` when you [choose a model](/docs/how-to/assistant#choose-a-model); otherwise the assistant stays off.
 > - Built-in `admin`, `editor`, and `author` roles include `assistant.use`, but you must add it to custom or overridden roles when you [decide who may use it](/docs/how-to/assistant#decide-who-may-use-it).
 > - Set `DailyBudget` to [limit the cost](/docs/how-to/assistant#limit-the-cost) (there is no default cap), run the admin host as a single replica, and disable proxy buffering on `/api/authoring/v1/assistant/` when you [check that it works](/docs/how-to/assistant#check-that-it-works).
 
 Install `Aronia.Assistant`, configure a model provider, set usage limits, and test the admin AI agent. Editors request changes in plain language, and the assistant applies edits inside a changeset (called a request in the admin) for review and publishing. For the editor workflow, see [The assistant](/docs/editor-guide/assistant).
 
-The assistant runs inside your host and calls the model provider with an API key stored only on the host. If your team already uses an external AI tool, they can connect it via [MCP](/docs/topics/agents) alongside the assistant. MCP requires its own setup, so call `AddMcp()` from `Aronia.Mcp` in addition to `AddAssistant()`.
+The assistant runs inside your host and calls the model provider with an API key stored only on the host. If your team already uses an external AI tool, they can connect it via [MCP](/docs/topics/agents) alongside the assistant. MCP requires its own setup, so call [`AddMcp()`](/docs/how-to/connect-an-mcp-client) from `Aronia.Mcp` in addition to `AddAssistant()`.
 
 ## Before you start
 
@@ -183,7 +183,7 @@ You can expose operations from your own modules to both the assistant and MCP by
 [McpTool("check_stock", Assistant = true, Title = "Check stock", Description = "How many of a product are in stock.")]
 ```
 
-The tool runs with the signed-in user's permissions. A write whose input model includes a `changeset` property receives the active conversation's changeset ID. The model never sees the property. A read tool keeps the `changeset` property, and the model supplies it.
+The tool runs with the signed-in user's permissions. A write that has a `changeset` property receives the conversation's changeset ID, and the model does not see the property. A read tool keeps the property, so the model supplies the changeset to read.
 
 While the tool cannot write Aronia content outside that changeset, your code controls any side effects in external systems. To make the admin prompt the user for confirmation before a tool with lasting side effects runs, have its dry run return a confirm token. Either call `ctx.RequireConfirmation(...)` in the handler, or set the effect to `Destructive` or `External`, which issue a token on any dry run. A publish effect only confirms when it changes published state. Setting `Destructive = true` on `[Operation]` alone is not enough.
 
@@ -203,7 +203,7 @@ If replies appear all at once instead of streaming, a reverse proxy is buffering
 
 ## Test it
 
-Use `ScriptedChatClient` from `Aronia.Testing` to return predefined replies in tests without calling an external provider. Configure a model entry and register the scripted client under its name:
+Use `ScriptedChatClient` from [`Aronia.Testing`](/docs/how-to/testing) to return predefined replies in tests without calling an external provider. Configure a model entry and register the scripted client under its name:
 
 ```csharp
 using Aronia.Assistant;

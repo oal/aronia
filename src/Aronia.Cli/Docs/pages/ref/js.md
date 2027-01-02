@@ -23,13 +23,14 @@ The packages are ES modules with TypeScript types. The framework-free ones (`@ar
 | `@aronia-cms/richtext` | The rich-text document types, `toHtml`, `toPlainText`, and Markdown in both directions. | `@aronia-cms/richtext` | Nothing |
 | `@aronia-cms/preview` | Preview without a framework: the preview routes, stega marks, editable attributes, the bridge, and the overlay. | `@aronia-cms/preview` | `@aronia-cms/client` |
 | `@aronia-cms/react` | React components and hooks for components, rich text, images, templates, and preview. | `@aronia-cms/react` | `react` 19 or later |
-| `@aronia-cms/forms` | Forms that editors build: the framework-free contract of `POST /__aronia/form`, React and Astro components that draw a form, and the server request scope. | `@aronia-cms/forms`, `@aronia-cms/forms/react`, `@aronia-cms/forms/server`, `@aronia-cms/forms/astro` | `@aronia-cms/richtext`; `react` 19 or later for the React entry (an optional peer); `astro` 7 or later for the Astro entry |
+| `@aronia-cms/forms` | Forms that editors build: the framework-free contract of `POST /__aronia/form`, React and Astro components that draw a form, and the server request scope. | `@aronia-cms/forms`, `@aronia-cms/forms/react`, `@aronia-cms/forms/server`, `@aronia-cms/forms/astro` | `@aronia-cms/richtext`; `react` 19 or later for the React entry (an optional peer). The Astro entry is an `.astro` component. |
 | `@aronia-cms/astro` | The Astro adapter: middleware (preview, revalidation, forms), page resolution, templates, components, and a content layer loader. | `@aronia-cms/astro`, `@aronia-cms/astro/integration`, `@aronia-cms/astro/loader`, and one per component (`@aronia-cms/astro/ComponentList.astro`, `ComponentItem.astro`, `RichText.astro`, `Image.astro`, `FieldHint.astro`, `PageTemplate.astro`, `AroniaPreview.astro`, `AroniaStatistics.astro`, `SearchStatistics.astro`, `SeoHead.astro`) | `astro` 7 or later |
-| `@aronia-cms/tanstack-start` | The TanStack Start adapter: the client-safe half re-exports `@aronia-cms/react` and `@aronia-cms/forms/react`; the server half mounts preview, revalidation, forms, and the page cache. | `@aronia-cms/tanstack-start`, `@aronia-cms/tanstack-start/server` | `react` 19, `@tanstack/react-router`, and `@tanstack/react-start` 1\.160 or later |
+| `@aronia-cms/tanstack-start` | The TanStack Start adapter: the client-safe half re-exports `@aronia-cms/react` and `@aronia-cms/forms/react`; the server half mounts preview, revalidation, forms, and the page cache. | `@aronia-cms/tanstack-start`, `@aronia-cms/tanstack-start/server` | `react` 19 or later, `@tanstack/react-router` 1\.160 or later, and `@tanstack/react-start` 1\.160 or later |
+| `@aronia-cms/admin-extensions` | Experimental. Editors for fields in the admin, and their Vite configuration. | `@aronia-cms/admin-extensions`, `@aronia-cms/admin-extensions/vite` | `react` 19 or later, `vite` 8 or later |
 | `@aronia-cms/testing` | Typed seed plans and Playwright fixtures for end-to-end tests. | `@aronia-cms/testing`, `@aronia-cms/testing/playwright` | `@playwright/test` 1\.50 or later |
 | `aronia-cms` | The `aronia` CLI for JavaScript projects (`npx aronia-cms`). | The `aronia` binary | Node 18 or later |
 
-`dotnet new aronia --frontend astro` and `--frontend tanstack` scaffold a front end with these packages, pinned to the release the template came from.
+`aronia new Example --frontend astro --yes` and `aronia new Example --frontend tanstack --yes` scaffold a front end with these packages, pinned to the release the template came from.
 
 > **Note: Keep every @aronia-cms package at one version**
 >
@@ -41,6 +42,7 @@ The packages are ES modules with TypeScript types. The framework-free ones (`@ar
 - [Astro package](/docs/ref/js/astro): `@aronia-cms/astro`.
 - [TanStack Start package](/docs/ref/js/tanstack-start): `@aronia-cms/tanstack-start`.
 - [Forms package](/docs/ref/js/forms): `@aronia-cms/forms`.
+- [Admin extensions package](/docs/ref/js/admin-extensions): `@aronia-cms/admin-extensions`.
 
 For the steps of a headless site, see [Render a site with Astro](/docs/how-to/astro-front-end) and [Render a site with TanStack Start](/docs/how-to/tanstack-start-front-end).
 
@@ -50,5 +52,6 @@ For the steps of a headless site, see [Render a site with Astro](/docs/how-to/as
 - [Astro package](/docs/ref/js/astro): Integration, middleware options, templates, components, and content layer loader for @aronia-cms/astro.
 - [TanStack Start package](/docs/ref/js/tanstack-start): Server handler options, server functions, error handling, and components for @aronia-cms/tanstack-start.
 - [Forms package](/docs/ref/js/forms): Submission endpoint, React and Astro components, and server helpers for @aronia-cms/forms.
+- [Admin extensions package](/docs/ref/js/admin-extensions): Props, hooks, components, build options, and host registration for @aronia-cms/admin-extensions.
 
 Source: https://getaronia.com/docs/ref/js

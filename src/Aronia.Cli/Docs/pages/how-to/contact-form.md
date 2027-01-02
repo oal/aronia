@@ -163,7 +163,7 @@ Forms ship unstyled on every front end, with CSS classes on each element. To rep
 
 > **Warning: Name your proxy**
 >
-> Outside development, the host allows 10 posts per minute per visitor IP address by default. Behind a reverse proxy, every visitor shares the proxy's IP unless the site trusts the proxy. On Razor, configure [`Aronia:ForwardedHeaders`](/docs/how-to/deploy). On TanStack Start, return the client IP from `visitorAddress` using `getRequestIP()`. On Astro, `clientAddress` requires adapter proxy trust and your public host in `security.allowedDomains` (see the Astro step below).
+> Outside development, the host allows 10 posts per minute per visitor network by default (one IPv4 address or one IPv6 `/64`). Behind a reverse proxy, every visitor shares the proxy's IP unless the site trusts the proxy. On Razor, configure [`Aronia:ForwardedHeaders`](/docs/how-to/deploy). On TanStack Start, return the client IP from `visitorAddress` using `getRequestIP()`. On Astro, `clientAddress` requires adapter proxy trust and your public host in `security.allowedDomains` (see the Astro step below).
 
 > **Razor**
 >

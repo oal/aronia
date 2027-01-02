@@ -636,7 +636,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             {
                 var left = leftForRound[target.Room];
                 var occurrences = new List<(Guid Id, bool Whole)>();
-                foreach (var occurrence in ReferenceExpander.Unexpanded(ctx.Schema, target.Set, target.Values, null, null, left))
+                foreach (var occurrence in ReferenceExpander.Unexpanded(ctx.Schema, target.Set, target.Values, null, left))
                 {
                     occurrences.Add(occurrence);
                     if (occurrence.Whole)

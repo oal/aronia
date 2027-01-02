@@ -73,8 +73,9 @@ internal sealed class ListApproversHandler : IOperationHandler<ListApprovers, En
             var plans = edited.Select(e => new EntryPlan(e) { Publish = pending[e.Entry.Id] }).ToList();
             return await EntryLimits.PublishPlacesAsync(ctx, Publisher.Prepare(ctx, plans, null), token).ConfigureAwait(false);
         });
-        // Moving them into a changeset makes whoever asks its author.
-        return new EntryApprovers(await ApproverNames.KnownAsync(ctx, [ChangesetReviews.Writer(ctx, Guid.Empty)], coverage, ct).ConfigureAwait(false));
+        // Moving them into a changeset makes whoever asks its author, and whoever wrote each draft last.
+        var writers = edited.SelectMany(e => pending[e.Entry.Id]).Select(p => p.Draft is { } draft ? Forking.SharedWriter(Guid.Empty, draft, ctx.Now) : null).OfType<ChangesetAuthorRow>();
+        return new EntryApprovers(await ApproverNames.KnownAsync(ctx, [ChangesetReviews.Writer(ctx, Guid.Empty), .. writers], coverage, ct).ConfigureAwait(false));
     }
 }
 

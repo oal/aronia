@@ -193,6 +193,111 @@ public sealed class LiveStreamTests
     }
 
     [Fact]
+    public async Task Live_streams_are_capped_per_person_over_all_their_tokens()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Live:StreamsPerToken"] = "2", ["Aronia:Live:StreamsPerPerson"] = "3" });
+        using var first = await ClientAsync(host, Kari);
+        using var second = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var open = new List<HttpResponseMessage>();
+        try
+        {
+            foreach (var client in new[] { first, first, second })
+            {
+                open.Add((await OpenAsync(host, client, timeout.Token)).Response);
+            }
+            // The second token has room for one more, and the person doesn't.
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("live", UriKind.Relative));
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            using var fourth = await second.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            Assert.Equal((HttpStatusCode)429, fourth.StatusCode);
+            Assert.Equal("tooManyStreams", (string?)JsonNode.Parse(await fourth.Content.ReadAsStringAsync(timeout.Token))!["reason"]);
+            Assert.Equal(3, host.Services.GetRequiredService<LiveStreamLimits>().Open);
+
+            open.Add((await OpenAsync(host, ola, timeout.Token)).Response);
+        }
+        finally
+        {
+            foreach (var response in open)
+            {
+                response.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public void A_stream_counts_for_its_token_and_its_person_until_it_ends()
+    {
+        var limits = new StreamLimits(perToken: 2, perPerson: 3, total: 4);
+        var (one, two) = (Guid.NewGuid(), Guid.NewGuid());
+        IDisposable? Open(Guid token, string person, Aronia.Operations.ActorKind kind = Aronia.Operations.ActorKind.User) => limits.TryAcquire(token, kind, person);
+
+        var first = Open(one, Kari);
+        Assert.NotNull(first);
+        Assert.NotNull(Open(one, Kari));
+        Assert.Null(Open(one, Kari));
+        Assert.NotNull(Open(two, Kari));
+        Assert.Null(Open(two, Kari));
+        // A service with the person's id isn't the person.
+        var service = Open(Guid.NewGuid(), Kari, Aronia.Operations.ActorKind.Service);
+        Assert.NotNull(service);
+        Assert.Null(Open(Guid.NewGuid(), Ola));
+        service.Dispose();
+        // Ending one twice gives one place back, in both counts.
+        first.Dispose();
+        first.Dispose();
+        Assert.Equal(2, limits.Open);
+        Assert.NotNull(Open(one, Kari));
+        Assert.Null(Open(two, Kari));
+        Assert.NotNull(Open(Guid.NewGuid(), Ola));
+    }
+
+    [Fact]
+    public async Task A_person_needs_room_for_at_least_one_live_stream()
+    {
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(new Dictionary<string, string?> { ["Aronia:Live:StreamsPerPerson"] = "0" }));
+        Assert.Contains("StreamsPerPerson (0)", failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_quiet_live_stream_holds_one_wait_however_long_it_is_open()
+    {
+        const int Turns = 2_000;
+        await using var host = await StartAsync();
+        using var kari = await ClientAsync(host, Kari);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await host.WaitForEventsAsync(timeout.Token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("live", UriKind.Relative));
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        using var response = await kari.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var subscriber = Assert.Single(host.Services.GetRequiredService<Aronia.Live.LiveFeed>().Subscribers());
+
+        // Each keep-alive takes at least one turn of the stream's loop, in which its tick won over the wait.
+        for (var turn = 0; turn < Turns; turn++)
+        {
+            string? line;
+            do
+            {
+                var next = reader.ReadLineAsync(timeout.Token).AsTask();
+                while (!next.IsCompleted)
+                {
+                    host.Clock.Advance(Aronia.AspNetCore.LiveStreamEndpoint.KeepAlive);
+                    await Task.WhenAny(next, Task.Delay(20, timeout.Token));
+                }
+                line = await next;
+                Assert.NotNull(line);
+            }
+            while (!line.StartsWith(':'));
+            Assert.InRange(subscriber.Waiting, 0, 1);
+        }
+    }
+
+    [Fact]
     public async Task A_live_stream_resumes_after_last_event_id_and_resets_on_a_bad_cursor()
     {
         await using var host = await StartAsync();

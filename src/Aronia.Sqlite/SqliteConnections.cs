@@ -549,6 +549,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
         try
         {
             db.Run(_settings);
+            DatabaseFile.MakeSidecarsPrivate(path);
             return db;
         }
         catch
@@ -605,6 +606,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
         }
         finally
         {
+            DatabaseFile.MakeSidecarsPrivate(path);
             EndWrite();
         }
     }
@@ -636,6 +638,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
     {
         try
         {
+            DatabaseFile.MakeSidecarsPrivate(path);
             if (broken || _disposed)
             {
                 db.Dispose();
@@ -744,6 +747,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
             }
             finally
             {
+                DatabaseFile.MakeSidecarsPrivate(path);
                 held.SetResult();
                 Writer.Release();
             }
@@ -810,6 +814,10 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
 #pragma warning restore CA1031
         {
             LogNotMoved(logger, path, ex.Message);
+        }
+        finally
+        {
+            DatabaseFile.MakeSidecarsPrivate(path);
         }
     }
 }

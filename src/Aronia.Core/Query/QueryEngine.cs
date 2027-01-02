@@ -411,6 +411,60 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return scope with { Source = stack with { Overlay = overlay } };
     }
 
+    /// <summary>The merged stacks that checks of preview files share, each with the cursor of the events it was built after.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Site, StackSource Stack, SchemaView View), (string Cursor, QueryCache Cache)> _fileChecks = new();
+
+    /// <summary>How many merged stacks are held for <see cref="ShowsAssetFileAsync"/>: one may be as large as <see cref="QueryOptions.OverlayLimit"/> documents.</summary>
+    private const int MaxFileChecks = 16;
+
+    /// <summary>
+    /// Whether a preview still shows a file as an asset's (docs/spec/07-frontend.md#images-in-a-preview). A page asks this once per
+    /// image, so a stack whose layers are merged keeps its overlay between the checks, until an event of the stack is newer than it.
+    /// </summary>
+    public async ValueTask<bool> ShowsAssetFileAsync(ReadScope scope, Guid assetId, string sha256, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        scope = Pin(scope);
+        if (scope.Source is StackSource { Versions: { } pin } && pin.SchemaHash != scope.Schema.Hash)
+        {
+            // The preview itself is refused by now (previewOutdated), so it shows nothing.
+            return false;
+        }
+        if (overlays is null || scope.Source is not StackSource { Overlay: null, Versions: null, Layers.Count: > 1 } stack)
+        {
+            scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+            return await Store.ShowsAssetFileAsync(scope.Source, scope.Site.Id, assetId, sha256, ct).ConfigureAwait(false);
+        }
+        var key = (scope.Site.Id, stack, scope.View!);
+        var held = _fileChecks.TryGetValue(key, out var found);
+        StackEvents events;
+        await using (var session = await storage.BeginReadAsync(ct).ConfigureAwait(false))
+        {
+            events = await session.Platform.GetStackEventsAsync([.. stack.Layers.Where(l => l != StackSource.SharedLayer)], held ? found.Cursor : null, ct).ConfigureAwait(false);
+        }
+        if (!held || events.Changed)
+        {
+            // The cursor was read before the overlay is built: what is committed meanwhile is new to the next check.
+            found = (events.Exact, new QueryCache());
+            if (_fileChecks.Count >= MaxFileChecks)
+            {
+                _fileChecks.Clear();
+            }
+            _fileChecks[key] = found;
+        }
+        try
+        {
+            scope = await PrepareAsync(scope with { Cache = found.Cache }, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A build that failed isn't kept: the next check builds again.
+            _fileChecks.TryRemove(new(key, found));
+            throw;
+        }
+        return await Store.ShowsAssetFileAsync(scope.Source, scope.Site.Id, assetId, sha256, ct).ConfigureAwait(false);
+    }
+
     /// <summary>The host's model beside the applied one, as they are now: what a request that makes several reads gives them all (<see cref="ReadScope.View"/>).</summary>
     public SchemaView View => registry.View;
 

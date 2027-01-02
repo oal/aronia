@@ -139,6 +139,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
             }
             finally
             {
+                DatabaseFile.MakeSidecarsPrivate(_path);
                 _connections.EndWrite();
             }
         }
@@ -344,10 +345,17 @@ public sealed class SqliteStorage : IStorage, IDisposable
         // It reads the whole file: on a thread of its own, and on a connection whose memory goes with it.
         return await Task.Factory.StartNew(() =>
         {
-            using var db = _connections.Connect();
-            var made = _backups.Make(db, now, cancellationToken);
-            RemoveLeftovers(now - KeepLeftovers);
-            return made;
+            try
+            {
+                using var db = _connections.Connect();
+                var made = _backups.Make(db, now, cancellationToken);
+                RemoveLeftovers(now - KeepLeftovers);
+                return made;
+            }
+            finally
+            {
+                DatabaseFile.MakeSidecarsPrivate(_path);
+            }
         }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
     }
 

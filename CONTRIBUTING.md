@@ -70,8 +70,11 @@ authors and tags in English and Norwegian):
 
 ```sh
 podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
-dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
+ConnectionStrings__aronia="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=aronia_example" \
+  dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
 ```
+
+The sample commits no credentials: set `ConnectionStrings__aronia` in the environment.
 
 Or on a SQLite file, with nothing to start first:
 

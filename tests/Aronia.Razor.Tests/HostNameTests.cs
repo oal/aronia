@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -430,10 +429,35 @@ public sealed class HostNameTests
     }
 
     [Fact]
+    public async Task A_trusted_proxy_does_not_choose_the_host_name_unless_ForwardHost_is_on()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: new(Apart)
+        {
+            ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1",
+        }).SeededAsync();
+        host.RemoteAddress = IPAddress.Parse("127.0.0.1");
+
+        // X-Forwarded-Host is not applied by default, even from a known proxy: the Host header still decides.
+        var other = await host.GetAsync(Www + "/en/jam", headers: ("X-Forwarded-Host", "example.com"));
+        Assert.Equal(HttpStatusCode.OK, other.Status);
+        Assert.Contains("Jam", other.Text, StringComparison.Ordinal);
+        var unknown = await host.GetAsync(Www + "/en/jam", headers: ("X-Forwarded-Host", "evil.example.org"));
+        Assert.Equal(HttpStatusCode.OK, unknown.Status);
+        var cms = await host.GetAsync(Www + "/api/authoring/v1/operations", headers: ("X-Forwarded-Host", "localhost:5180"));
+        Assert.Equal(HttpStatusCode.NotFound, cms.Status);
+        // The same proxy's X-Forwarded-For and X-Forwarded-Proto are applied.
+        var client = await host.GetAsync(Www + "/en/jam", null, null, ("X-Forwarded-For", "198.51.100.9"), ("X-Forwarded-Proto", "https"));
+        Assert.Equal(HttpStatusCode.OK, client.Status);
+    }
+
+    [Fact]
     public async Task The_host_name_a_trusted_proxy_forwards_is_the_one_that_must_be_readable()
     {
-        await using var host = await SiteHost.StartAsync(configuration: new(Public) { ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1" }, listen: true,
-            more: cms => cms.Services.PostConfigure<ForwardedHeadersOptions>(o => o.ForwardedHeaders |= ForwardedHeaders.XForwardedHost)).SeededAsync();
+        await using var host = await SiteHost.StartAsync(configuration: new(Public)
+        {
+            ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1",
+            ["Aronia:ForwardedHeaders:ForwardHost"] = "true",
+        }, listen: true).SeededAsync();
         const string from = "X-Forwarded-For: 198.51.100.9\r\nX-Forwarded-Proto: https\r\nX-Forwarded-Host: ";
 
         Assert.Equal(200, await StatusAsync(host, "upstream:8080", "/en/jam", from + "xn--bcher-kva.example\r\n"));

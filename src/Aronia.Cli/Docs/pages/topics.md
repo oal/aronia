@@ -11,9 +11,9 @@ If you are new to Aronia, start with [the content model](/docs/topics/content-mo
 ### Content model
 
 - [The content model](/docs/topics/content-model): Entries, pages, variants, components, and references: how Aronia models structured content.
+- [Localization](/docs/topics/localization): Site locales, localized and invariant fields, variants, and fallback chains.
 - [Pages and routes](/docs/topics/routes): Tree pages, mounted collections, and locale URL strategies.
 - [Redirects](/docs/topics/redirects): Automatic redirects when pages move, manual redirects and 410s, prefix matching, rule precedence, and case folding.
-- [Localization](/docs/topics/localization): Site locales, localized and invariant fields, variants, and fallback chains.
 - [Sites](/docs/topics/sites): Several sites in one install: what each site has of its own, shared entries, preview per site, and when to use separate installs instead.
 - [Schema and content migrations](/docs/topics/schema-migrations): Schema plans, expand/contract renames and retirements, rolling deploys, and typed content migrations.
 
@@ -35,8 +35,8 @@ If you are new to Aronia, start with [the content model](/docs/topics/content-mo
 
 - [Media and image transforms](/docs/topics/media): Asset types, content-addressed blobs, focal points, image presets, AVIF/WebP transforms, and blob storage.
 - [Search](/docs/topics/search): Built-in full-text search with snippets, plus optional semantic and hybrid search with pgvector.
-- [How statistics are counted](/docs/topics/statistics): What views, searches, and bot fetches measure, why totals differ from other analytics tools, how a CDN affects counts, and what is stored.
 - [Forms](/docs/topics/forms): How forms from editors work: what is checked and stored, how spam is handled, who can read submissions, and how long they are kept.
+- [How statistics are counted](/docs/topics/statistics): What views, searches, and bot fetches measure, why totals differ from other analytics tools, how a CDN affects counts, and what is stored.
 
 ### APIs
 
@@ -49,8 +49,8 @@ If you are new to Aronia, start with [the content model](/docs/topics/content-mo
 ### Events and jobs
 
 - [Event handlers](/docs/topics/event-handlers): React to content events in C#: handlers evaluate events, and background jobs run the work.
-- [Webhooks](/docs/topics/webhooks): Event and revalidation webhooks, document payloads, Standard Webhooks signing, and retries.
 - [Background jobs](/docs/topics/jobs): Run custom code on the worker on a schedule, from an event handler, or manually, with retries, timeouts, and execution history.
+- [Webhooks](/docs/topics/webhooks): Event and revalidation webhooks, document payloads, Standard Webhooks signing, and retries.
 
 ### Access and security
 

@@ -1,9 +1,11 @@
 # The sample host (samples/Example.Cms), built from this repository's source. Build from the repository root:
 #   docker build -f deploy/kitchensink/cms.Dockerfile .
-FROM docker.io/library/node:24-slim AS admin
-RUN npm install -g pnpm@12.4.1
+FROM docker.io/library/node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS admin
 WORKDIR /src
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+# One pnpm version for the workspace: package.json's packageManager (CI reads the same field).
+COPY package.json ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")"
+COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/ packages/
 COPY samples/Example.OpeningHoursEditor/admin/ samples/Example.OpeningHoursEditor/admin/
 RUN pnpm install --frozen-lockfile --filter "@aronia-cms/admin..." --filter "@aronia-cms/forms-admin..." --filter "example-opening-hours..."
@@ -12,11 +14,10 @@ RUN pnpm --filter "@aronia-cms/admin..." --filter "@aronia-cms/forms-admin..." -
 # The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.16
 # now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
 # (10.0.1xx) that has no image of this runtime.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 WORKDIR /src
-# NuGet audit findings (NU1901-NU1904) stay warnings here, so a new advisory doesn't block a deploy.
-# The admin is built in the stage above, so this one needs no Node.
-ARG BUILD_PROPS="-p:BuildEmbeddedUi=false -p:ContinuousIntegrationBuild=true -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904"
+# The admin is built in the stage above, so this one needs no Node. Warnings stay errors, NuGet audit findings too.
+ARG BUILD_PROPS="-p:BuildEmbeddedUi=false -p:ContinuousIntegrationBuild=true"
 COPY Directory.Build.props Directory.Build.targets Directory.Packages.props ./
 COPY packaging/nuget/ packaging/nuget/
 COPY src/ src/
@@ -36,7 +37,7 @@ RUN arch=${TARGETARCH:-$(dpkg --print-architecture)}; [ "$arch" = arm64 ] || arc
     dotnet restore samples/Example.Cms/Example.Cms.csproj -p:PublishFor=linux-$arch $BUILD_PROPS && \
     dotnet publish samples/Example.Cms/Example.Cms.csproj -c Release -o /app --no-restore -p:PublishFor=linux-$arch $BUILD_PROPS
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb
 WORKDIR /app
 # Npgsql loads GSSAPI at startup and logs an error without it.
 RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 && rm -rf /var/lib/apt/lists/*
