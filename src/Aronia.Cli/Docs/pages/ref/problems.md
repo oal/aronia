@@ -263,7 +263,7 @@ A `treeCycle` problem lists up to 100 pages in `pages`. Each item has `entry`, `
 | Reason | Meaning | What to do |
 | --- | --- | --- |
 | `tooManySessions` | The person has as many MCP sessions as allowed (`Aronia:Mcp:MaxSessionsPerPerson`), each with a request running. | Close an unused assistant, then connect again. |
-| `tooManyStreams` | Too many preview or live streams are open for the token, for the person or on the replica (`Aronia:Query:PreviewStreamsPerToken`, `Aronia:Query:PreviewStreamsPerPerson`, `Aronia:Query:PreviewStreams`, `Aronia:Live:StreamsPerToken`, `Aronia:Live:StreamsPerPerson`, `Aronia:Live:Streams`). | Close another preview or admin tab, or wait for a stream to end. |
+| `tooManyStreams` | Too many preview or live streams are open for the token or on the replica (`Aronia:Query:PreviewStreamsPerToken`, `Aronia:Query:PreviewStreams`, `Aronia:Live:StreamsPerToken`, `Aronia:Live:Streams`). | Close another preview or admin tab, or wait for a stream to end. |
 | `tooManyEmails` | Too many emails went to the address in the last hour. | Wait an hour, or check the address. |
 | `tooManyBytes` | The caller's requests in flight hold more bytes of JSON than `Aronia:RateLimits:BodyBytesPerActor`. | Wait for the other requests to finish (`Retry-After`), and send large requests one after another. |
 | `tooManyRequests` | Too many requests from the actor, the client, or the network in the rate limit's window. | Wait for `Retry-After` (`RateLimit` shows what is left), then send fewer requests. |
