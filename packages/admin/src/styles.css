@@ -614,11 +614,12 @@ html:has(.bar) {
   position: absolute;
   top: 1px;
   left: calc(50% + 3px);
-  min-width: 1rem;
-  height: 1rem;
-  padding: 0 0.25rem;
-  font-size: 0.6875rem;
-  line-height: 1rem;
+  /* No larger than the corner it stands in, whatever the size of text. The tab's name has the number too. */
+  min-width: min(1rem, 18px);
+  height: min(1rem, 18px);
+  padding: 0 min(0.25rem, 4px);
+  font-size: min(0.6875rem, 12px);
+  line-height: min(1rem, 18px);
 }
 .panel-tabs .split-tabs-end {
   margin: 0;
@@ -8628,11 +8629,13 @@ img.ProseMirror-separator {
 }
 .comments-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   padding-bottom: 2px;
 }
 .comments-head .button {
   justify-content: center;
+  white-space: normal;
 }
 .comments-scope {
   display: flex;
