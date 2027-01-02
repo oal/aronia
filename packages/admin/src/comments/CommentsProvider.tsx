@@ -3,6 +3,7 @@
 // next go through, and the comment being written. It stands above the page, so a thread stays open from one entry to the next.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../app.js";
 import { ShellContext, type Staged } from "../components/frame.js";
@@ -121,7 +122,17 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
   const entryQuery = useQuery({
     queryKey: ["comments", "entry", entry, changeset],
     enabled: available && entry !== null,
-    queryFn: () => api.call("comments.list", { entry: entry!, limit: PAGE, ...layer }),
+    // All of them: the page marks each, and an entry has at most two pages of open ones.
+    queryFn: async () => {
+      const items: Comment[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: AuthoringResult<"comments.list"> = await api.call("comments.list", { entry: entry!, limit: PAGE, ...layer, ...(cursor ? { cursor } : {}) });
+        items.push(...page.items);
+        cursor = page.next;
+      } while (cursor !== null);
+      return items;
+    },
     retry: false,
   });
 
@@ -138,7 +149,7 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     return [...rest.slice(0, before), ...inPageOrder(own, found), ...rest.slice(before)];
   }, [siteRead, entry, found]);
   const locale = staged?.locale ?? null;
-  const pageComments = useMemo(() => (entry === null ? NONE : onPage(entryQuery.data?.items ?? NONE, siteRead, entry, locale, found)), [entry, entryQuery.data, siteRead, locale, found]);
+  const pageComments = useMemo(() => (entry === null ? NONE : onPage(entryQuery.data ?? NONE, siteRead, entry, locale, found)), [entry, entryQuery.data, siteRead, locale, found]);
 
   const [wantedScope, setScope] = useState<Scope>("site");
   const scope = entry === null ? "site" : wantedScope;

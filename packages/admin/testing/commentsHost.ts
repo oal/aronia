@@ -87,7 +87,7 @@ export function commentsHost(seed: readonly FakeComment[], { me, entryOf, change
       const order = [...new Set(all.map((c) => c.entry.id))];
       all.sort((a, b) => order.indexOf(a.entry.id) - order.indexOf(b.entry.id));
       const from = Number(q.get("cursor") ?? 0);
-      const to = from + (pageSize ?? Number(q.get("limit") ?? 50));
+      const to = from + (Math.min(pageSize ?? Infinity, Number(q.get("limit") ?? 50)));
       return { status: 200, body: { items: all.slice(from, to).map((c) => view(c, q.get("changeset"))), total: all.length, next: to < all.length ? String(to) : null } };
     }
     if (id === undefined) {

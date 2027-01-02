@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ids } from "../demo/content.js";
 import { demoHost } from "../demo/host.js";
 import { assistantConfig } from "../testing/assistantFixtures.js";
-import { readComments } from "../testing/commentsHost.js";
+import { commentOf, commentsHost, readComments } from "../testing/commentsHost.js";
 import { problem, type Handler, type RenderOptions } from "../testing/fakeHost.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type FakeHost, type Json } from "./harness.js";
 
@@ -386,6 +386,33 @@ describe("the Comments tab", () => {
     await waitFor(() => expect(thread()).toBe(SHIPS));
     await press("comment-close");
     await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it("reads the site's a page at a time, and all of the open entry's", async () => {
+    const article = { id: ids.article, type: "article", site: "journal", title: "A weekend in Bergen", address: null, changeset: null };
+    const other = { ...article, id: ids.ingrid, title: "Ingrid Berg" };
+    const nora = { kind: "user", id: "nora@example.com", client: null, name: "Nora Berg" } as const;
+    const many = Array.from({ length: 250 }, (_, i) => commentOf(0x2000 + i, i < 130 ? article : other, `Number ${i + 1}`, nora, new Date().toISOString()));
+    const comments = commentsHost(many, { me: nora });
+    await open(hostWith({ answer: comments.handler }));
+    await waitFor(() => expect(screen.getByTestId("comments-button").getAttribute("aria-label")).toBe("Comments, 130 open on this page"));
+    await press("comments-button");
+    expect(rows()).toHaveLength(100);
+    expect(screen.getByTestId("panel-tab-comments").textContent).toContain("99+");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Show more comments" })));
+    await waitFor(() => expect(rows()).toHaveLength(200));
+  });
+
+  it("says that a comment is fixed in a request the person can't open", async () => {
+    const entry = { id: ids.article, type: "article", site: "journal", title: "A weekend in Bergen", address: null, changeset: null };
+    const nora = { kind: "user", id: "nora@example.com", client: null, name: "Nora Berg" } as const;
+    const comments = commentsHost([commentOf(9, entry, "Shorter.", nora, new Date().toISOString(), { fixedIn: { changeset: null, title: null, state: null, owner: null, by: nora, agent: false, at: new Date().toISOString() } })], { me: nora });
+    const { page } = await open(hostWith({ answer: comments.handler })).then(async () => ({ page: await Page.open() }));
+    await waitFor(() => expect(page.told()?.marks).toHaveLength(1));
+    page.presses(idOf(9));
+    const fixed = await screen.findByTestId("comment-fixed");
+    expect(fixed.textContent).toContain("Fixed in a request you can't see");
+    expect(within(fixed).queryByRole("link")).toBeNull();
   });
 
   it("says so when the host refuses the list, and reads it again", async () => {
