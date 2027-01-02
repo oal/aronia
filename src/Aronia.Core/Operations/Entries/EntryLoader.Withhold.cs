@@ -6,6 +6,7 @@ using Aronia.Events;
 using Aronia.Jobs;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Comments;
 using Aronia.Operations.Runs;
 using Aronia.Plans;
 using Aronia.Problems;
@@ -86,6 +87,8 @@ internal static partial class EntryLoader
             {
                 Items = [.. references.Items.Select(item => item with { Summary = item.Summary is { } summary ? Summary(summary) : null })],
             },
+            CommentList comments => comments with { Items = [.. comments.Items.Select(Comment)] },
+            CommentView comment => Comment(comment),
             EntryWriteResult write => Write(write),
             ComponentResult component => component with { Entry = Write(component.Entry) },
             VersionView version => Version(version),
@@ -162,6 +165,18 @@ internal static partial class EntryLoader
                 result = result with { Withheld = result.Withheld is null ? taken : [.. result.Withheld.Union(taken)] };
             }
             return result with { Fields = shown };
+        }
+
+        // The words quoted from a field are its value. A field the type no longer has may have been a personal one.
+        CommentView Comment(CommentView comment)
+        {
+            var type = schema.FindType(comment.Entry.Type);
+            var untitled = !actor.ReadsContent || (personal && type?.TitleFields.Any(type.IsPersonal) != false);
+            var shown = untitled ? comment with { Entry = comment.Entry with { Title = null } } : comment;
+            return comment.Anchor is { Quote: not null, Path: { } path } anchor
+                && (!actor.ReadsContent || (personal && (type is null || CommentText.TopField(type, path) is not { } field || type.IsPersonal(field.Key))))
+                ? shown with { Anchor = anchor with { Quote = null, Before = null, After = null, Withheld = true } }
+                : shown;
         }
 
         PlanStepResult StepResult(PlanStepResult step) => step.Title is not null

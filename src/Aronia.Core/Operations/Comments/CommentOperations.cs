@@ -128,17 +128,21 @@ public sealed record CreateComment : IOperation<CommentView>, IValidatableOperat
 
     public IEnumerable<ProblemError> Validate()
     {
-        if (CommentText.IsBlank(Body))
+        if (CommentText.Refusal(Body) is { } refusal)
         {
-            yield return new ProblemError("/body", "badInput", "'body' can't be empty");
+            yield return new ProblemError("/body", "badInput", $"'body' {refusal}");
         }
         if (Quote is not null && Path is null)
         {
             yield return new ProblemError("/quote", "badInput", "'quote' needs the 'path' of the field it is in");
         }
-        if (Quote is not null && CommentText.IsBlank(Quote))
+        if (Quote is not null && CommentText.Refusal(Quote) is { } quote)
         {
-            yield return new ProblemError("/quote", "badInput", "'quote' can't be empty");
+            yield return new ProblemError("/quote", "badInput", $"'quote' {quote}");
+        }
+        if ((Before + After).Contains('\0', StringComparison.Ordinal))
+        {
+            yield return new ProblemError(Before?.Contains('\0', StringComparison.Ordinal) == true ? "/before" : "/after", "badInput", "can't contain the NUL character (U+0000)");
         }
         if (Quote is null && (Before ?? After) is not null)
         {
@@ -163,9 +167,9 @@ public sealed record ReplyToComment : IOperation<CommentView>, IValidatableOpera
 
     public IEnumerable<ProblemError> Validate()
     {
-        if (CommentText.IsBlank(Body))
+        if (CommentText.Refusal(Body) is { } refusal)
         {
-            yield return new ProblemError("/body", "badInput", "'body' can't be empty");
+            yield return new ProblemError("/body", "badInput", $"'body' {refusal}");
         }
     }
 }
@@ -189,9 +193,9 @@ public sealed record MarkCommentFixed : IOperation<CommentView>, IValidatableOpe
 
     public IEnumerable<ProblemError> Validate()
     {
-        if (Reply is not null && CommentText.IsBlank(Reply))
+        if (Reply is not null && CommentText.Refusal(Reply) is { } refusal)
         {
-            yield return new ProblemError("/reply", "badInput", "'reply' can't be empty; leave it out");
+            yield return new ProblemError("/reply", "badInput", $"'reply' {refusal}");
         }
     }
 }

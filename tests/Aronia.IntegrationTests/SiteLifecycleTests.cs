@@ -158,7 +158,7 @@ public sealed class SiteLifecycleTests
     private static readonly string[] EntryTables =
     [
         "parts", "versions", "drafts", "draft_places", "draft_leases", "entry_find_keys", "published_documents", "draft_documents", "placements",
-        "draft_routes", "changes", "search_documents", "draft_search_documents", "sync_entries",
+        "draft_routes", "changes", "search_documents", "draft_search_documents", "sync_entries", "comments",
     ];
 
     private static readonly string[] SiteTables = ["entries", "published_documents", "draft_documents", "routes", "draft_routes", "placements", "search_documents",
@@ -191,6 +191,7 @@ public sealed class SiteLifecycleTests
             (await Cs.PatchAsync(host, root, scheduled, new JsonObject { ["heading"] = "Home, later" }, locale: "en")).Expect(HttpStatusCode.OK);
             (await host.Authoring.PostJson($"changesets/{scheduled}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") }))
                 .Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson("comments", new JsonObject { ["entry"] = child, ["body"] = "Too long." })).Expect(HttpStatusCode.Created);
             // Tokens, grants and webhooks.
             var docsToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Docs front end", ["site"] = "docs" }))
                 .Expect(HttpStatusCode.Created).Json["secret"]!;
