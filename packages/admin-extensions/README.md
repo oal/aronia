@@ -148,6 +148,65 @@ export function OpeningHoursSection({ path, search }: SectionProps) {
 - **`DocumentPage`** takes the page's `title`, which is its heading and its last step in the bar, `trail` for the steps before it, `description` a line under the heading, `badge` its state beside the name, `tools` the quieter buttons beside the heading, and `mainAction` the one main action, in the bar. The section's own title is the first step of the trail, linked to the section's first page; on the first page it is not repeated. A trail step has a `label` and an optional `path` and `search`: without a `path` it is only words.
 - **`DocumentPart`**: a part of the document in a card, with `title`, `description`, `badge`, `tools` and children. Set `bare` when what it holds has a card of its own, such as a table. Give it an `id` only when something points at its heading.
 - **`EmptyDocument`**: why there is nothing, with an `icon`, a `title` and optional children. It draws a card, or uses the card of the `DocumentPart` it is in. Its children are drawn in a `div`, so they can be blocks.
+- **`ListPage`**: a `DocumentPage` with its filters in the admin's panel, only in a section and one at a time. It takes the `DocumentPage` props and `filters`, and says how many filters are set in the panel, on the page's button and in the way back to the filters. It draws `filters.search` first, then `filters.children`, and the list's rows as its children.
+- **`FilterChoice`**: a list's main filter, with every choice in sight and an optional `count` for each: `label`, `value`, `options` and `onChange`.
+- **`NothingMatches`**: in the place of an empty list, with `icon` and `title`. With no filters set it draws `EmptyDocument`; with filters set it has **Clear filters**. It may be used only inside a `ListPage`.
+
+`filters` has `active` (how many filters are set, not counting the search or the sort; the admin adds one for a search with text), `onClear` (clears the search and every filter in one change of address), `count` (how many rows show and whether there are more, or null while it is read), `search` (the list's own search: its `label`, `value`, `onChange` and optional `testId`; `onChange` gets trimmed text once typing pauses, or at Enter) and `children` (the other filters and the sort last). Leave `search` out and the page's button says **Filters**, not **Search and filter**.
+
+The extension writes the address itself, with `replace: true`, so Back leaves the list in one step and coming back keeps its filters. A search for personal data, such as names or email addresses, goes in state, never in the address, since addresses end up in browser history and logs. Filters go in `search`, not in `path`, because a new path is a new page: the focus moves to its heading and the panel closes over the page.
+
+```tsx
+import { FilterChoice, ListPage, NothingMatches, useSectionNavigate, type SectionProps } from "@aronia-cms/admin-extensions";
+
+const branches = [
+  { id: "central", label: "Central", open: true },
+  { id: "north", label: "North", open: false },
+] as const;
+
+export function BranchesSection({ path, search }: SectionProps) {
+  const go = useSectionNavigate();
+  const shown = search["show"];
+  const show: "all" | "open" | "closed" = shown === "open" || shown === "closed" ? shown : "all";
+  const q = search["q"] ?? "";
+  const rows = branches.filter((branch) => (show === "all" || (show === "open") === branch.open) && branch.label.toLowerCase().includes(q.toLowerCase()));
+  const write = (nextQ: string, nextShow: "all" | "open" | "closed") =>
+    go(path, { ...(nextQ ? { q: nextQ } : {}), ...(nextShow === "all" ? {} : { show: nextShow }) }, { replace: true });
+  return (
+    <ListPage
+      title="Branches"
+      filters={{
+        active: show === "all" ? 0 : 1,
+        onClear: () => write("", "all"),
+        count: { shown: rows.length },
+        search: { label: "Search", value: q, onChange: (next) => write(next, show) },
+        children: (
+          <FilterChoice
+            label="Show"
+            value={show}
+            onChange={(next) => write(q, next)}
+            options={[
+              { id: "all", label: "All" },
+              { id: "open", label: "Open today", count: branches.filter((branch) => branch.open).length },
+              { id: "closed", label: "Closed today", count: branches.filter((branch) => !branch.open).length },
+            ]}
+          />
+        ),
+      }}
+    >
+      {rows.length === 0 ? (
+        <NothingMatches icon="search" title="No branches match" />
+      ) : (
+        <ul>
+          {rows.map((branch) => (
+            <li key={branch.id}>{branch.label}</li>
+          ))}
+        </ul>
+      )}
+    </ListPage>
+  );
+}
+```
 
 A page drawn outside a section, as in a story or a test, needs `SectionNameContext` from the admin's runtime around it; extensions always run inside one.
 
@@ -378,7 +437,7 @@ The form is chosen by `Intl.PluralRules` in the language of the catalog the text
 
 ## Types
 
-The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
+The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `ListFilters`, `ListPageProps`, `FilterChoiceProps`, `NothingMatchesProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
 
 ## Styling
 

@@ -10801,6 +10801,173 @@ export default defineExtension({ section: { component: Changes } });
   await count.context.close();
   ok("publishing an entry raises the change count in an open section");
 
+  // 13. An extension's list page: filters and search in the panel, kept in the address across a reload and Back.
+  // Pictures at 1440, at 1024 with the panel open, at 390 and in Norwegian, dark.
+  const listScript = `
+import { createElement as h } from "react";
+import { defineExtension, FilterChoice, ListPage, NothingMatches, useMessages, useSectionNavigate } from "@aronia-cms/admin-extensions";
+
+const messages = {
+  en: {
+    title: "Opening hours",
+    description: "Where and when the library is open.",
+    search: "Search",
+    show: "Show",
+    all: "All branches",
+    open: "Open today",
+    closed: "Closed today",
+    branch: "Branch",
+    today: "Today",
+    openNow: "Open today",
+    closedNow: "Closed today",
+    empty: "No branches match",
+    central: "Central library",
+    harbor: "Harbor branch",
+    uphill: "Uphill branch",
+    west: "West branch",
+  },
+  nb: {
+    title: "Åpningstider",
+    description: "Hvor og når biblioteket er åpent.",
+    search: "Søk",
+    show: "Vis",
+    all: "Alle avdelinger",
+    open: "Åpent i dag",
+    closed: "Stengt i dag",
+    branch: "Avdeling",
+    today: "I dag",
+    openNow: "Åpent i dag",
+    closedNow: "Stengt i dag",
+    empty: "Ingen avdelinger passer",
+    central: "Hovedbiblioteket",
+    harbor: "Havneavdelingen",
+    uphill: "Bakkegården",
+    west: "Vestbyen",
+  },
+};
+
+const branches = [
+  { id: "central", name: "central", open: true },
+  { id: "harbor", name: "harbor", open: true },
+  { id: "uphill", name: "uphill", open: false },
+  { id: "west", name: "west", open: false },
+];
+
+function LibraryHours({ search }) {
+  const t = useMessages(messages);
+  const go = useSectionNavigate();
+  const q = search.q || "";
+  const show = search.show === "open" || search.show === "closed" ? search.show : "all";
+  const rows = branches.filter((branch) => (show === "all" || (show === "open") === branch.open) && t(branch.name).toLowerCase().includes(q.trim().toLowerCase()));
+  const write = (nextQ, nextShow) => go([], { ...(nextQ ? { q: nextQ } : {}), ...(nextShow === "all" ? {} : { show: nextShow }) }, { replace: true });
+  const active = show === "all" ? 0 : 1;
+  const body = rows.length === 0
+    ? h(NothingMatches, { icon: "search", title: t("empty") })
+    : h("div", { className: "table-card" },
+        h("table", { className: "list", "aria-label": t("title") },
+          h("thead", null,
+            h("tr", null,
+              h("th", { scope: "col" }, t("branch")),
+              h("th", { scope: "col" }, t("today")))),
+          h("tbody", null,
+            rows.map((branch) => h("tr", { key: branch.id },
+              h("td", null, t(branch.name)),
+              h("td", null, branch.open ? t("openNow") : t("closedNow")))))));
+  return h(ListPage, {
+    title: t("title"),
+    description: t("description"),
+    filters: {
+      active,
+      onClear: () => write("", "all"),
+      count: { shown: rows.length },
+      search: { label: t("search"), value: q, onChange: (next) => write(next, show), testId: "branch-search" },
+      children: h(FilterChoice, {
+        label: t("show"),
+        value: show,
+        onChange: (next) => write(q, next),
+        options: [
+          { id: "all", label: t("all"), count: branches.length },
+          { id: "open", label: t("open"), count: branches.filter((branch) => branch.open).length },
+          { id: "closed", label: t("closed"), count: branches.filter((branch) => !branch.open).length },
+        ],
+      }),
+    },
+  }, body);
+}
+
+export default defineExtension({ section: { component: LibraryHours } });
+`;
+  const serveList = (v) => v.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: listScript }));
+  const listHeading = (v, name = "Opening hours") => v.page.getByTestId("section-root").getByRole("heading", { level: 1, name }).waitFor({ timeout: 15_000 });
+  const list = await open({ storageState });
+  await serveList(list);
+  await list.page.goto(`${host}/admin/`);
+  await list.page.waitForURL((url) => url.pathname !== "/admin/", { timeout: 15_000 });
+  await list.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  const listFrom = list.page.url();
+  await list.page.getByRole("navigation", { name: "More sections" }).getByRole("link", { name: "Opening hours" }).click();
+  await listHeading(list);
+  const listPanel = list.page.getByTestId("list-panel");
+  await listPanel.getByRole("heading", { level: 2, name: "Opening hours" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the list's filters aren't in the panel: ${await list.page.locator("#panel").innerText()}`));
+  if ((await listPanel.getByTestId("list-count").textContent()) !== "4 items") fail(`the list count is ${await listPanel.getByTestId("list-count").textContent()}`);
+  const listSteps = await list.page.evaluate(() => history.length);
+  await listPanel.locator("label.nav-link", { hasText: "Closed today" }).click();
+  await until(async () => `the address isn't show=closed: ${list.page.url()}`, async () => new URL(list.page.url()).searchParams.get("show") === "closed");
+  if ((await list.page.evaluate(() => history.length)) !== listSteps) fail("choosing a filter added a step to history");
+  await listPanel.getByText("1 active filter").waitFor({ timeout: 5_000 });
+  if ((await listPanel.getByTestId("list-count").textContent()) !== "2 items") fail(`the closed list has ${await listPanel.getByTestId("list-count").textContent()}`);
+  await listPanel.getByRole("searchbox", { name: "Search" }).fill("uphill");
+  await until(async () => `the address has no q=uphill: ${list.page.url()}`, async () => new URL(list.page.url()).searchParams.get("q") === "uphill");
+  if ((await list.page.evaluate(() => history.length)) !== listSteps) fail("searching added a step to history");
+  await listPanel.getByText("2 active filters").waitFor({ timeout: 5_000 });
+  await list.page.getByText("Uphill branch").waitFor({ timeout: 5_000 });
+  await check(list.page, list.errors, "an extension's list page (en, light, 1440)", { strict: true });
+  await shoot(list.page, "list-1440-en-light");
+  await list.page.reload();
+  await listHeading(list);
+  await list.page.getByText("Uphill branch").waitFor({ timeout: 15_000 });
+  if ((await listPanel.getByRole("searchbox", { name: "Search" }).inputValue()) !== "uphill") fail("the search isn't kept after a reload");
+  if (!(await listPanel.getByRole("radio", { name: /Closed today/ }).isChecked())) fail("the filter isn't kept after a reload");
+  await list.page.goBack();
+  await list.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  if (list.page.url() !== listFrom) fail(`Back went to ${list.page.url()}, not ${listFrom}`);
+  await list.page.goForward();
+  await listHeading(list);
+  await list.page.getByText("Uphill branch").waitFor({ timeout: 15_000 });
+  if ((await listPanel.getByRole("searchbox", { name: "Search" }).inputValue()) !== "uphill") fail("going back to the list lost its search");
+  await list.context.close();
+  ok("an extension's list page filters and searches in the panel, keeps them in the address across a reload, and Back leaves in one step");
+
+  const mid = await open({ storageState, viewport: { width: 1024, height: 900 } });
+  await serveList(mid);
+  await mid.page.goto(`${host}/admin/opening-hours?show=open&q=central`);
+  await listHeading(mid);
+  await mid.page.getByTestId("list-filters").click();
+  await mid.page.getByTestId("list-panel").getByRole("searchbox", { name: "Search" }).waitFor({ timeout: 15_000 });
+  await check(mid.page, mid.errors, "an extension's list page with the panel open (en, light, 1024)", { strict: true });
+  await shoot(mid.page, "list-1024-panel-en-light");
+  await mid.context.close();
+
+  const phoneList = await open({ storageState, device: "phone" });
+  await serveList(phoneList);
+  await phoneList.page.goto(`${host}/admin/opening-hours?show=open&q=central`);
+  await listHeading(phoneList);
+  await phoneList.page.getByTestId("list-filters").waitFor({ timeout: 15_000 });
+  await phoneList.page.getByText("Central library").waitFor({ timeout: 15_000 });
+  await check(phoneList.page, phoneList.errors, "an extension's list page (en, light, 390)", { strict: true });
+  await shoot(phoneList.page, "list-390-en-light");
+  await phoneList.context.close();
+
+  const norwegian = await open({ storageState, lang: "nb", theme: "dark" });
+  await serveList(norwegian);
+  await norwegian.page.goto(`${host}/admin/opening-hours?show=open`);
+  await listHeading(norwegian, "Åpningstider");
+  await norwegian.page.getByTestId("list-panel").getByRole("heading", { level: 2, name: "Åpningstider" }).waitFor({ timeout: 15_000 });
+  await check(norwegian.page, norwegian.errors, "an extension's list page (nb, dark, 1440)", { strict: true });
+  await shoot(norwegian.page, "list-1440-nb-dark");
+  await norwegian.context.close();
+  ok("an extension's list page looks right at 1440, at 1024 with the panel open, at 390, and in Norwegian in dark mode");
+
   return written;
 }
 

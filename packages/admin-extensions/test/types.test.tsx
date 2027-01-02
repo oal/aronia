@@ -8,7 +8,10 @@ import {
   DocumentPage,
   Drawer,
   EntryLink,
+  FilterChoice,
+  ListPage,
   Notice,
+  NothingMatches,
   SectionLink,
   SectionTabs,
   SelectField,
@@ -21,7 +24,12 @@ import {
   useWorkingIn,
   type AdminIconName,
   type EditorProps,
+  type EmptyDocumentProps,
+  type FilterChoiceProps,
+  type ListFilters,
+  type ListPageProps,
   type MessageCatalogs,
+  type NothingMatchesProps,
   type Translate,
 } from "../src/index.js";
 
@@ -138,6 +146,29 @@ function checksComponents() {
       <DocumentPage title="Forms" trail={[{ label: "Start" }]} description="All forms" badge={<Badge>Draft</Badge>} mainAction={<Button>New</Button>}>
         <p>Body</p>
       </DocumentPage>
+      <ListPage
+        title="Branches"
+        description="Where we are"
+        filters={{
+          active: 1,
+          onClear: () => undefined,
+          count: { shown: 12, more: true },
+          search: { label: "Search", value: "central", onChange: (value) => void value },
+          children: (
+            <FilterChoice
+              label="Show"
+              value="open"
+              onChange={(value) => void value}
+              options={[
+                { id: "all", label: "All" },
+                { id: "open", label: "Open", count: 3 },
+              ]}
+            />
+          ),
+        }}
+      >
+        <NothingMatches icon="search" title="No branches match" />
+      </ListPage>
       <Dialog title="Delete?" onClose={() => undefined} role="alertdialog" testId="delete">
         <p>It goes away.</p>
       </Dialog>
@@ -184,6 +215,19 @@ function checksComponents() {
   );
 }
 
+function checksLists(): void {
+  ListPage({ title: "Branches", filters: { active: 0, onClear: () => undefined } });
+  FilterChoice({ label: "Show", value: "all", options: [], onChange: () => undefined });
+  NothingMatches({ icon: "search", title: "Nothing" });
+  const bad: ListFilters = {
+    active: 0,
+    onClear: () => undefined,
+    // @ts-expect-error count has numbers
+    count: { shown: "many" },
+  };
+  void bad;
+}
+
 describe("the public types", () => {
   it("types an editor's value and SelectField with the field's own value type", () => {
     expectTypeOf(SizeEditor).toBeFunction();
@@ -199,5 +243,13 @@ describe("the public types", () => {
     expectTypeOf(checksInlineCatalog).toBeFunction();
     expectTypeOf(checksSectionChoices).toBeFunction();
     expectTypeOf(checksComponents).toBeFunction();
+  });
+
+  it("types a list's filter choice, search and empty state", () => {
+    expectTypeOf<ListPageProps["filters"]>().toEqualTypeOf<ListFilters>();
+    expectTypeOf<ListFilters["count"]>().toEqualTypeOf<{ shown: number; more?: boolean | undefined } | null | undefined>();
+    expectTypeOf<FilterChoiceProps<"all" | "open">["options"]>().toEqualTypeOf<readonly { id: "all" | "open"; label: string; count?: number | undefined }[]>();
+    expectTypeOf<NothingMatchesProps>().toEqualTypeOf<Pick<EmptyDocumentProps, "icon" | "title">>();
+    expectTypeOf(checksLists).toBeFunction();
   });
 });

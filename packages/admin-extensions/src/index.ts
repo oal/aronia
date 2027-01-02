@@ -3,6 +3,7 @@
 // their types and using one throws a clear error.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { AdminActor, ActorLike, BadgeProps, DialogProps, DocumentPageProps, DocumentPartProps, DrawerProps, DryRun, EmptyDocumentProps, Formats, IconProps, LoadingProps, ProblemNoticeProps, SectionTabsProps, SiteNameProps, TextAreaFieldProps, ToastProps } from "./components.js";
+import type { FilterChoiceProps, ListPageProps, NothingMatchesProps } from "./lists.js";
 import type { AdminExtension, ButtonProps, CheckboxFieldProps, ChosenSite, EntryLinkProps, FieldProblemsProps, LeaveQuestionTexts, MessageCatalogs, NoticeProps, SectionLinkProps, SectionNavigate, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate, WorkingIn } from "./types.js";
 
 export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
@@ -67,6 +68,7 @@ export type {
   ToastMessage,
   ToastProps,
 } from "./components.js";
+export type { FilterChoiceProps, ListFilters, ListPageProps, NothingMatchesProps } from "./lists.js";
 export { isAroniaError } from "@aronia-cms/client";
 
 const OUTSIDE =
@@ -246,6 +248,16 @@ export function DocumentPage(_props: DocumentPageProps): never {
   outside("DocumentPage");
 }
 
+/** A DocumentPage with its filters in the panel. One at a time. Only in a section. */
+export function ListPage(_props: ListPageProps): never {
+  outside("ListPage");
+}
+
+/** A list's main filter: every choice in sight, with its `count` where that is known. */
+export function FilterChoice<T extends string = string>(_props: FilterChoiceProps<T>): never {
+  outside("FilterChoice");
+}
+
 /** A part of a document in a card, under its own heading. */
 export function DocumentPart(_props: DocumentPartProps): never {
   outside("DocumentPart");
@@ -254,6 +266,11 @@ export function DocumentPart(_props: DocumentPartProps): never {
 /** What a page says when it has nothing to show. */
 export function EmptyDocument(_props: EmptyDocumentProps): never {
   outside("EmptyDocument");
+}
+
+/** In the place of an empty list. With filters set it has Clear filters. Only in a ListPage. */
+export function NothingMatches(_props: NothingMatchesProps): never {
+  outside("NothingMatches");
 }
 
 /** A section's tabs, with counts, linked into the extension's own section. */

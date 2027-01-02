@@ -3,13 +3,15 @@
 // Until the extension draws its page, and when it can't, the page is a DocumentPage of the admin's with the section's title, so
 // the heading stays where it is when the extension's own takes over. What went wrong in technical words is only in the console.
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useApp, useAccess } from "../../app.js";
 import { DocumentPage } from "../../components/DocumentPage.js";
 import { whenFocusIsLost } from "../../components/focus.js";
+import { PANEL_BESIDE, ShellContext } from "../../components/frame.js";
 import { LeaveQuestion } from "../../components/LeaveQuestion.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
+import { useMediaQuery } from "../../editor/preview/layout.js";
 import { sectionShown, sectionTitle } from "../../components/sections.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -91,12 +93,39 @@ export type SectionFailureKind = "load" | "render" | "version" | "missing";
 export function SectionFailure({ title, kind, start = null }: { title: string; kind: SectionFailureKind; start?: string | null }): ReactNode {
   const { t } = useI18n();
   const page = useRef<HTMLDivElement | null>(null);
+  const closed = useRef(false);
+  const wasCovered = useRef(false);
+  const { picked, shown } = useContext(ShellContext).panel;
+  const beside = useMediaQuery(PANEL_BESIDE);
+  const covers = shown !== null && !beside;
+  useEffect(() => {
+    if (kind !== "render" || closed.current) return;
+    closed.current = true;
+    if (covers) wasCovered.current = true;
+    picked();
+  }, [kind, covers, picked]);
+  // A render failure gives its heading the focus when the focus is free, once the panel that covered it has closed.
   // What had the focus may have gone with the section, a dialog of its own included. Elsewhere in the admin it stays.
   useEffect(() => {
+    if (kind === "render" && covers) return;
+    if (kind === "render" && wasCovered.current) {
+      wasCovered.current = false;
+      let tries = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const look = () => {
+        if (focusIsFree()) {
+          headingIn(page.current)?.focus();
+          return;
+        }
+        if (tries++ < 20) timer = setTimeout(look, 25);
+      };
+      look();
+      return () => clearTimeout(timer);
+    }
     if (!focusIsFree()) return;
     if (document.activeElement?.id === "main") return void headingIn(page.current)?.focus();
     return whenFocusIsLost(() => headingIn(page.current));
-  }, []);
+  }, [kind, covers]);
   const again = kind === "load" || kind === "render";
   return (
     <div ref={page} data-testid="section-failed" data-kind={kind}>

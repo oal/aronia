@@ -107,7 +107,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
 - **The text's tools** are drawn in the stage's slot (`richtext/toolsSlot.tsx`). Whatever covers the strip wraps its fields in `ToolsInField`, or their tools are out of reach.
 - **The caret** goes to the writing only through `askForCaret` (`editor/caret.ts`), which the person's next act ends. Never focus a text from something that loads. Flow: `stage`.
 - **A list on the stage** draws its filters with `ListPanel` (`components/ListPanel.tsx`), its search with `PanelSearch`, `ListFiltersButton` in its header and `NewInBar` in the bar.
-  Lists of entries are `EntryList` (`pages/content`), with `listFilters` for what the address says. In a test, `sizeWindow(1440, 900)` has the panel open.
+  Lists of entries are `EntryList` (`pages/content`), with `listFilters` for what the address says. In a test, `sizeWindow(1440, 900)` has the panel open. An extension gets these as `ListPage`.
 - **A page about something else than content** (People, Statistics, System, the settings) is a `DocumentPage` (`components/DocumentPage.tsx`): give it its title, trail, main action and
   what was `said`, and put what it reads in `Read`. Don't draw a heading, a back link or a loading line of its own.
   Statistics' pages use `StatisticsPage` around it, which has the period; System's take their steps from `useSystemTrail`.

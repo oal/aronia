@@ -12,9 +12,12 @@ import {
   EmptyDocument,
   EntryLink,
   FieldProblems,
+  FilterChoice,
   Icon,
+  ListPage,
   Loading,
   NotFound,
+  NothingMatches,
   Notice,
   ProblemNotice,
   SectionLink,
@@ -69,8 +72,11 @@ describe("the public package outside the admin", () => {
     expect(() => Loading({ label: "Loading" })).toThrow(outside);
     expect(() => ProblemNotice({ error: new Error("x") })).toThrow(outside);
     expect(() => DocumentPage({ title: "Forms" })).toThrow(outside);
+    expect(() => ListPage({ title: "Branches", filters: { active: 0, onClear: () => undefined } })).toThrow(outside);
+    expect(() => FilterChoice({ label: "Show", value: "all", options: [{ id: "all", label: "All" }], onChange: () => undefined })).toThrow(outside);
     expect(() => DocumentPart({ id: "a", title: "A", children: null })).toThrow(outside);
     expect(() => EmptyDocument({ icon: "inbox", title: "Nothing" })).toThrow(outside);
+    expect(() => NothingMatches({ icon: "search", title: "Nothing matches" })).toThrow(outside);
     expect(() => SectionTabs({ label: "Tabs", tabs: [] })).toThrow(outside);
     expect(() => Dialog({ title: "Title", onClose: () => undefined })).toThrow(outside);
     expect(() => Drawer({ labelledBy: "title", onClose: () => undefined })).toThrow(outside);
@@ -104,6 +110,9 @@ describe("the public package outside the admin", () => {
     expect(() => Button({})).toThrow(/^Button:/);
     expect(() => useMessages({ en: {} })).toThrow(/^useMessages:/);
     expect(() => Dialog({ title: "Title", onClose: () => undefined })).toThrow(/^Dialog:/);
+    expect(() => ListPage({ title: "Branches", filters: { active: 0, onClear: () => undefined } })).toThrow(/^ListPage:/);
+    expect(() => FilterChoice({ label: "Show", value: "all", options: [{ id: "all", label: "All" }], onChange: () => undefined })).toThrow(/^FilterChoice:/);
+    expect(() => NothingMatches({ icon: "search", title: "Nothing matches" })).toThrow(/^NothingMatches:/);
     expect(() => useFormats()).toThrow(/^useFormats:/);
   });
 });

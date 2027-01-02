@@ -29,7 +29,7 @@ export interface ListPanelProps {
 export function ListPanel({ name, active, onClear, count, alone = false, children }: ListPanelProps) {
   const { t } = useI18n();
   const panel = useLentPanel("site");
-  const { take, taken } = panel;
+  const { take, taken, clearFilters } = panel;
   const beside = useMediaQuery(PANEL_BESIDE);
   const back = useRef(false);
   const pages = useRef<HTMLDivElement>(null);
@@ -79,6 +79,7 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
                   variant="quiet"
                   size="sm"
                   onPress={() => {
+                    clearFilters();
                     onClear();
                     document.getElementById(TITLE)?.focus();
                   }}
@@ -143,7 +144,7 @@ function ActiveCount({ active }: { active: number }) {
 /** In the list's place when its filters leave nothing: they are cleared here too, and `text`, the list's own search, is found everywhere. */
 export function NothingMatches({ icon, title, onClear, text }: { icon: IconName; title: string; onClear: () => void; text?: string | undefined }) {
   const { t } = useI18n();
-  const { findText } = useContext(ShellContext);
+  const { findText, panel } = useContext(ShellContext);
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root}>
@@ -157,6 +158,7 @@ export function NothingMatches({ icon, title, onClear, text }: { icon: IconName;
               onPress={() => {
                 // The button goes with the card: the focus goes to the page's heading.
                 const heading = root.current?.closest("main, .asset-picker-stage")?.querySelector<HTMLElement>("h1");
+                panel.clearFilters();
                 onClear();
                 heading?.setAttribute("tabindex", "-1");
                 heading?.focus();
@@ -198,24 +200,44 @@ export function PanelChoice<T extends string>({ label, value, options, onChange 
 /** A list's own search. `value` changes once the typing pauses, or at Enter, which over the page shows the list too. */
 export function PanelSearch({ label, value, onChange, testId, children }: { label: string; value: string; onChange: (value: string) => void; testId?: string; children?: ReactNode }) {
   const { panel } = useContext(ShellContext);
+  const cleared = panel.cleared;
+  const lastClear = useRef(cleared);
   const [text, setText] = useState(value);
   const sent = useRef(value);
+  const latest = useRef(onChange);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    latest.current = onChange;
+  });
   // Changed otherwise (Back, a link, Clear filters): that is what the box shows.
   useEffect(() => {
     if (value === sent.current) return;
     sent.current = value;
     setText(value);
   }, [value]);
+  // Clear filters drops a write still waiting on its pause, even when `value` was already empty.
+  useEffect(() => {
+    if (cleared === lastClear.current) return;
+    lastClear.current = cleared;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    sent.current = "";
+    setText("");
+  }, [cleared]);
   const send = () => {
     if (text.trim() === sent.current.trim()) return;
     sent.current = text.trim();
-    onChange(text.trim());
+    latest.current(text.trim());
   };
+  // A new redraw of the list doesn't put the pause off: only new text does.
   useEffect(() => {
     if (text.trim() === sent.current.trim()) return;
-    const timer = setTimeout(send, 250);
-    return () => clearTimeout(timer);
-  });
+    timer.current = setTimeout(send, 250);
+    return () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    };
+  }, [text]);
   return (
     <div className="field panel-search">
       <label className="field-label" htmlFor={SEARCH}>
