@@ -15,7 +15,7 @@ The agent's revision is now staged in its own changeset. You can inspect the dif
 
 ## Inspect the diff
 
-List changesets still under way (not published or abandoned), where the agent's work appears as an `agent` changeset that may be `open`, `in_review`, or `approved`, then inspect what publishing it would change:
+List active changesets (anything not published or abandoned). The agent's work appears as an `agent` changeset in state `open`, `in_review`, `approved`, `scheduled`, `publishing`, or `failed`. Then inspect what publishing it would change:
 
 ```sh
 dotnet aronia cs ls
@@ -42,7 +42,7 @@ If the agent makes further edits while you have the preview open, the preview re
 
 ## Publish or discard
 
-A `scheduled` changeset must first be taken off the schedule with `cs unschedule <changeset>` before it can be published or abandoned (see [Schedule a changeset](/docs/how-to/work-a-changeset#schedule-a-changeset)), while `cs diff` and `cs preview` still work on it. Publish as yourself, not as the agent. If you run the command inside an agent session, prefix it with `ARONIA_AGENT=0`:
+A `scheduled` changeset must first be taken off the schedule with `cs unschedule <changeset>` before it can be published or abandoned (see [Schedule a changeset](/docs/how-to/work-a-changeset#schedule-a-changeset)), while `cs diff` and `cs preview` still work on it. Left on the schedule, it publishes when due if it still validates then; otherwise it moves to `failed`. Publish as yourself, not as the agent. If you run the command inside an agent session, prefix it with `ARONIA_AGENT=0`:
 
 ```sh
 dotnet aronia cs publish <changeset>
@@ -68,7 +68,7 @@ In production, an agent cannot publish a changeset without human approval. That 
 dotnet aronia cs review <changeset>
 ```
 
-You approve the changeset in the admin, which calls it a **request**. You confirm that it's you by stepping up with your passkey or your provider's multi-factor sign-in. Open the link that `cs review` prints. You can also open the admin at `/admin`, choose **Today** in the panel, and find the request under **With an editor**. It isn't under **Waiting for you**, because your agent works for you, so the request counts as yours. Here is a review, shown with sample content:
+You approve the changeset in the admin, which calls it a **request**. You confirm that it's you by [stepping up](/docs/topics/security#approvals-and-passkey-step-up) with your passkey or your provider's multi-factor sign-in. Open the link that `cs review` prints. You can also open the admin at `/admin`, choose **Today** in the panel, and find the request under **With an editor**. It isn't under **Waiting for you**, because your agent works for you, so the request counts as yours. Here is a review, shown with sample content:
 
 > **Screenshot of the admin**
 >

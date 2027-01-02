@@ -67,5 +67,10 @@ public sealed class InputBindingTests
         Assert.Null(InputBinding.FindNul(JsonNode.Parse("""{ "a": ["b", 1, null] }""")));
         Assert.Equal("/a/1/b~1c", InputBinding.FindNul(JsonNode.Parse("""{ "a": ["b", { "b/c": "\u0000" }] }""")));
         Assert.Equal("", InputBinding.FindNul("\0"));
+        Assert.Equal("/a", InputBinding.FindNul(new JsonObject { ["a"] = "b\0" }));
+        Assert.Equal("/b", InputBinding.FindNul(JsonNode.Parse("""{ "a": "x", "b": "x\\\u0000y" }""")));
+        // The escape written out, in a text: a backslash, not the character.
+        Assert.Null(InputBinding.FindNul(JsonNode.Parse("""{ "a": "\\u0000", "\\u0000": "\u0001", "c": "\\\\u0000" }""")));
+        Assert.Equal("/a\0", InputBinding.FindNul(JsonNode.Parse("""{ "a\u0000": 1 }""")));
     }
 }

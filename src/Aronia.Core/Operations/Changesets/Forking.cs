@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations.Entries;
@@ -15,6 +16,35 @@ internal static class Forking
 {
     public const string FromPublished = "published";
     public const string FromShared = "shared";
+
+    private static readonly ConditionalWeakTable<OperationContext, List<ChangesetAuthorRow>> Writers = [];
+
+    /// <summary>
+    /// Notes who wrote a shared draft last when a changeset takes it in: its text is theirs, so they are an author of the changeset
+    /// as well as whoever takes it in (docs/spec/09-security.md#approvals). A draft that changes nothing has no text, and Aronia itself is no author.
+    /// The draft doesn't say whether an agent wrote it. Stored when the operation ends (<see cref="ChangesetReviews.FlushWritesAsync"/>).
+    /// </summary>
+    public static void RecordSharedWriter(OperationContext ctx, Guid changesetId, DraftRow shared)
+    {
+        if (SharedWriter(changesetId, shared, ctx.Now) is not { } writer || (writer.Kind == ctx.Actor.Kind && writer.Id == ctx.Actor.Id))
+        {
+            return;
+        }
+        var writers = Writers.GetOrCreateValue(ctx);
+        if (!writers.Any(w => w.ChangesetId == changesetId && w.Kind == writer.Kind && w.Id == writer.Id))
+        {
+            writers.Add(writer);
+        }
+    }
+
+    /// <summary>The author a changeset gets with this shared draft; null for a draft that changes nothing or that Aronia wrote.</summary>
+    public static ChangesetAuthorRow? SharedWriter(Guid changesetId, DraftRow shared, DateTimeOffset at) =>
+        shared.ChangedFields.Count == 0 || shared.UpdatedBy.Kind == ActorKind.System ? null
+            : new ChangesetAuthorRow(changesetId, shared.UpdatedBy.Kind, shared.UpdatedBy.Id, Agent: false, at);
+
+    /// <summary>The last writers of the shared drafts this operation took into the changeset, besides its own actor.</summary>
+    public static IReadOnlyList<ChangesetAuthorRow> SharedWriters(OperationContext ctx, Guid changesetId) =>
+        Writers.TryGetValue(ctx, out var writers) ? [.. writers.Where(w => w.ChangesetId == changesetId)] : [];
 
     /// <summary>
     /// The part with a new changeset draft (not saved yet). <paramref name="viewChanged"/> lists the fields whose value
@@ -48,6 +78,10 @@ internal static class Forking
                 // Sync writes the source's values as its own content, so its forks are not carried-only drafts.
                 CarriedOnly = !ctx.MatchedCarryDisabled && shared.CarriedOnly,
             };
+            if (changed.Count > 0)
+            {
+                RecordSharedWriter(ctx, changesetId, shared);
+            }
         }
         else
         {

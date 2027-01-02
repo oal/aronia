@@ -57,11 +57,11 @@ Rewritten steps keep `after` and `before` while sibling adjacency still holds, a
 
 The first segment of a key identifies its field, matching `RenamedFrom` aliases, and dotted or keyed paths update nested parts. Localized fields target the step's locale, or the site's default locale when omitted. Invariant fields target the invariant part. Later whole-field writes replace earlier ones, while path writes update only their nested part.
 
-Aronia compares values in their stored form:
+`--into` compares values in their stored form:
 
-- Matching values stay as written, preserving formatting, comments, and directives (`$key`, `$asset`, `$markdown`, `$blob`, `@files`). Rich text compares against the stored document, including constructs that produced warnings. Rejected text never matches.
+- Matching values stay as written, preserving formatting, comments, and directives (`$key`, `$asset`, `$markdown`, `$blob`, `@files`). Rich text compares against the stored document, including constructs that produced warnings; rejected text never matches.
 - Missing values and `null` compare equal, and a `null` list compares as `[]`.
-- Numbers compare by value, decimals compare without trailing zeros, and timestamps compare in canonical form.
+- Numbers compare by value, decimals without trailing zeros, and timestamps in canonical form.
 - Links compare without leading `#` or `?` and with empty parts omitted. Old enum names compare as current keys, references as canonical GUIDs, blob hashes in lowercase, and text without preview marks.
 - JSON fields compare exact values and rewrite in full at every depth.
 
@@ -71,11 +71,11 @@ When a field's combined writers match the site, every writer stays as written. W
 
 - If the last writer sets the whole field, that writer gets the new value and earlier writers stay.
 - If path writes follow the last whole value, or no writer sets the whole field, the last writer receives the whole field and path keys for that field are removed in that locale. A step never holds both a path and the whole field for the same field.
-- Fields with no existing writer are added to the `create` step (for its locale and invariant part), to the last writer of that locale, or to a new `set` step after `create`. For images, they go into the last `$asset` value or a new `create` step.
+- Fields with no existing writer go to the `create` step (for its locale and invariant part), to the last writer of that locale, or to a new `set` step after `create`. For images, they go into the last `$asset` value or a new `create` step.
 - Default-valued fields are omitted unless already written in the plan. Withheld image fields keep the plan's value with a warning. Withheld fields on other entries keep the plan's value silently.
-- Multi-site plans, duplicate `set` steps, and `set` steps in a different locale from `create` follow the same rule.
+- Multi-site plans, duplicate `set` steps, and `set` steps in a different locale from `create` follow the same rules.
 
-Top-level renamed fields (`RenamedFrom`) keep their earlier key on entries, `$asset` values, and image `set` steps whether changed or not, unless the whole key matches a computed value. Nested renamed fields inside objects, components, lists, and dotted paths rewrite to their current keys even when unchanged so the plan applies cleanly.
+Top-level renamed fields (`RenamedFrom`) keep their earlier key on entries, `$asset` values, and image `set` steps whether changed or not, unless the whole key matches a computed value. Nested renamed fields inside objects, components, lists, and dotted paths rewrite to their current keys even when unchanged, so the plan applies cleanly.
 
 ## Assets, rich text, and lists with `--into`
 
@@ -87,15 +87,13 @@ Only the final visibility writer is updated, or `create` receives visibility if 
 
 ### Images created only with `$asset`
 
-Images created solely via `$asset` directives follow the same writer rule across their `$asset` values and `set` steps.
-
-A `set` step carrying `blob` writes the file bytes, name, and focal point. Otherwise, a renamed blob updates a named `$asset` value. Existing local files matching the stored hash are reused without re-downloading.
+Images created solely via `$asset` directives follow the same writer rule across their `$asset` values and `set` steps. A `set` step carrying `blob` writes the file bytes, name, and focal point. Otherwise, a renamed blob updates a named `$asset` value. Existing local files matching the stored hash are reused without re-downloading.
 
 The export adds a dedicated `create` step and turns uses into `$key` references when a change cannot be expressed by existing writers, when no remaining step creates the image, or when an earlier step references the image by ID (`{ id: … }`), `$key` (`{ $key: "asset:<hash>" }`), or a rich-text Markdown link (including nested links). Untyped `$asset` values and `set` steps on `$asset`\-only assets scan internal links across the fields of every asset type, skipping fields that every type makes JSON or computes.
 
 If you remove the last writer of an image field while another step still uses the image, `--into` moves the site's value to the last remaining writer or promotes it to `create`. Images referenced by exported entries or selected directly are also updated in their last writer, even on unexported steps. Untouched images stay as written.
 
-Images without a default-locale variant read from their first available locale. If a host variant has no matching `create` step, `$asset`, or non-default localized field in the plan, the export warns once with the entry and locale. Top-level renamed fields keep their earlier key unless shadowed by a computed value. Nested renamed fields use their current keys.
+Images without a default-locale variant read from their first available locale. If a host variant has no matching `create` step, `$asset`, or non-default localized field in the plan, the export warns once with the entry and locale.
 
 ### Rich text and list matching
 

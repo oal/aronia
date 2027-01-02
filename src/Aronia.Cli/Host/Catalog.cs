@@ -72,6 +72,13 @@ internal sealed record CatalogList
 /// <summary>The catalog without what only <c>op</c>, <c>ops</c>, <c>mcp</c> and <c>skill</c> read (input and result schemas, examples, reasons, MCP tool).</summary>
 internal sealed record CatalogSummaryList
 {
+    /// <summary>
+    /// What this CLI reads of an operation, as part of its cache file's name: a CLI that reads something more doesn't take an
+    /// earlier one's file, which lacks it.
+    /// </summary>
+    public static string Shape { get; } = CachedCatalog.Sha256(string.Join('\n',
+        CliJsonContext.Default.CatalogSummary.Properties.Concat(CliJsonContext.Default.CatalogHttp.Properties).Select(p => p.Name)))[..8];
+
     public List<CatalogSummary> Items { get; init; } = [];
 }
 

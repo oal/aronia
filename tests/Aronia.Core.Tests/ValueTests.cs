@@ -291,6 +291,36 @@ public sealed class ValueTests
     }
 
     [Fact]
+    public void What_a_read_expands_is_listed_in_the_value_walks_order_without_what_is_empty()
+    {
+        var values = Page.CreateDefaults();
+        values["author"] = new JsonObject { ["id"] = Id, ["type"] = "author" };
+        values["sections"] = JsonNode.Parse($$"""[ { "key": "a1", "type": "hero", "fields": { "headline": "x", "image": { "id": "{{Id}}" } } }, { "key": "s1", "type": "faq", "fields": { "items": [ { "type": "faq", "fields": { "items": [] } } ] } } ]""");
+        var text = JsonNode.Parse($$"""
+            { "type": "doc", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{Id}}" } } } ] } ] },
+              { "type": "component", "attrs": { "componentType": "callout", "fields": { "tone": "tip", "text": { "type": "doc", "content": [] } } } } ] }
+            """)!.AsObject();
+        values["content"] = text;
+
+        bool Holds(FieldSchema field, JsonObject parent) => (field.Kind, parent[field.Key]) switch
+        {
+            (FieldKind.Ref or FieldKind.Asset or FieldKind.Refs or FieldKind.Link or FieldKind.Component, not null) => true,
+            (FieldKind.Components, JsonArray items) => items.Count > 0,
+            (FieldKind.RichText, JsonObject doc) => doc == text,
+            _ => false,
+        };
+        var expected = ValueWalker.Values(Schema, Page, values).Where(v => Holds(v.Field, v.Parent)).ToList();
+        var found = ValueWalker.Expandable(Schema, Page, values);
+        Assert.Contains(found, f => f.Text is { Links.Count: 1, Components.Count: 1 });
+        Assert.Equal(expected.Select(v => v.Field.Key), found.Select(f => f.Field.Key));
+        Assert.Equal(expected.Select(v => v.Parent), found.Select(f => f.Parent), ReferenceEqualityComparer.Instance);
+        // Rich text that is known to hold nothing isn't looked into, nor the components in it.
+        var known = new RichTextBlocks();
+        known.AddPlain(text);
+        Assert.DoesNotContain(ValueWalker.Expandable(Schema, Page, values, known), f => f.Field.Kind == FieldKind.RichText);
+    }
+
+    [Fact]
     public void References_are_found_with_their_paths_and_whether_they_are_required()
     {
         var values = Page.CreateDefaults();

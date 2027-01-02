@@ -913,10 +913,11 @@ internal static class Publisher
     }
 
     /// <summary>
-    /// Whoever publishes a change that makes a live entry more public (its effective visibility widens against what is
+    /// Whoever publishes a change that makes an entry more public (its effective visibility widens against what is
     /// published now: its own visibility, a move into a more public section, a changeset's recorded value that has become
     /// wider since it was recorded) needs <c>content.visibility</c> (docs/spec/09-security.md#visibility-m20); the pages
-    /// under it widen only with it; with grant limits, it needs it where each widening entry will be. The widening entries are observed, so a confirm token from the dry run binds to them.
+    /// under it widen only with it. One that was taken down is compared with what it was last live with, so taking it down,
+    /// moving it and publishing it again asks the same as moving it; one that was never live widens nothing. With grant limits, it needs it where each widening entry will be. The widening entries are observed, so a confirm token from the dry run binds to them.
     /// Asked of a publish, and of scheduling one (not of a simulation, which validates other changesets as the actor's).
     /// </summary>
     /// <param name="before">The state it is published over, when that isn't what is published now (scheduled changesets due before it).</param>
@@ -924,15 +925,17 @@ internal static class Publisher
     {
         var widening = new List<(Guid Entry, VisibilityRule Before, VisibilityRule After)>();
         var widened = new List<EntryOutcome>();
+        var effective = new Dictionary<Guid, string>();
         foreach (var outcome in outcomes)
         {
-            if (state.LiveKeys(outcome.Before).Count == 0 || state.LiveKeys(outcome.After).Count == 0)
+            var live = state.LiveKeys(outcome.Before).Count > 0;
+            if ((!live && !outcome.Before.WasEverLive) || state.LiveKeys(outcome.After).Count == 0)
             {
-                continue; // nobody reads it now (its last locale was taken down, say), or nobody will
+                continue; // nobody ever read it, or nobody will
             }
-            var was = before is null ? VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility)
+            var was = before is null || !live ? VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility)
                 : await before.EffectiveVisibilityAsync(outcome.Before.Entry.Id, ct).ConfigureAwait(false);
-            var after = await state.EffectiveVisibilityAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
+            var after = VisibilityRule.Parse(await EffectiveAfterAsync(state, outcome.After, effective, ct).ConfigureAwait(false));
             if (after.Widens(was))
             {
                 widening.Add((outcome.After.Entry.Id, was, after));
@@ -973,32 +976,7 @@ internal static class Publisher
         var effective = new Dictionary<Guid, string>();
         foreach (var after in placed.Select(o => o.After))
         {
-            // Up to the first page that isn't published here, then down. FutureState.EffectiveVisibilityAsync climbs placements alone,
-            // and a page that goes live for the first time has only its drafted place yet.
-            var climbed = new Stack<LoadedEntry>();
-            var met = new HashSet<Guid>();
-            string? above = null;
-            for (LoadedEntry? at = after; at is not null && met.Add(at.Entry.Id);)
-            {
-                if (effective.TryGetValue(at.Entry.Id, out above))
-                {
-                    break;
-                }
-                climbed.Push(at);
-                if (!at.Type.IsTreePage || at.CurrentParent is not { } parent)
-                {
-                    break;
-                }
-                at = state.Get(parent);
-                if (at is null)
-                {
-                    above = (await state.EffectiveVisibilityAsync(parent, ct).ConfigureAwait(false)).Encoded;
-                }
-            }
-            while (climbed.TryPop(out var page))
-            {
-                above = effective[page.Entry.Id] = Visibilities.Effective(page.Type, page.Visibility, above).Encoded;
-            }
+            await EffectiveAfterAsync(state, after, effective, ct).ConfigureAwait(false);
         }
         foreach (var outcome in placed)
         {
@@ -1011,6 +989,41 @@ internal static class Publisher
                 outcome.Routes.Select(r => $"{r.SiteId}:{r.Locale}:{r.Kind}:{r.Path}").Order(StringComparer.Ordinal)
                     .Prepend($"{(after.Type.IsTreePage ? $"{after.CurrentParent}:{key}" : "")}:{effective[after.Entry.Id]}")));
         }
+    }
+
+    /// <summary>
+    /// The effective visibility a published entry will have, kept in <paramref name="effective"/> with those of the pages above it.
+    /// <see cref="FutureState.EffectiveVisibilityAsync"/> climbs placements alone, and a page that goes live for the first time, or again,
+    /// has only its drafted place yet.
+    /// </summary>
+    private static async ValueTask<string> EffectiveAfterAsync(FutureState state, LoadedEntry after, Dictionary<Guid, string> effective, CancellationToken ct)
+    {
+        // Up to the first page that isn't published here, then down.
+        var climbed = new Stack<LoadedEntry>();
+        var met = new HashSet<Guid>();
+        string? above = null;
+        for (LoadedEntry? at = after; at is not null && met.Add(at.Entry.Id);)
+        {
+            if (effective.TryGetValue(at.Entry.Id, out above))
+            {
+                break;
+            }
+            climbed.Push(at);
+            if (!at.Type.IsTreePage || at.CurrentParent is not { } parent)
+            {
+                break;
+            }
+            at = state.Get(parent);
+            if (at is null)
+            {
+                above = (await state.EffectiveVisibilityAsync(parent, ct).ConfigureAwait(false)).Encoded;
+            }
+        }
+        while (climbed.TryPop(out var page))
+        {
+            above = effective[page.Entry.Id] = Visibilities.Effective(page.Type, page.Visibility, above).Encoded;
+        }
+        return effective[after.Entry.Id];
     }
 
     /// <summary>A publish with unresolved conflict markers fails: someone must decide which value to keep.</summary>

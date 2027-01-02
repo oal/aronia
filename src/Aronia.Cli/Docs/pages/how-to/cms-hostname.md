@@ -21,7 +21,7 @@ You can use one hostname for both, including in production, which is simpler to 
 >
 > When the site and admin share a hostname, the browser treats them as one origin. Any script running on a public page, such as a third-party tag or an injection bug in a template, runs with the session of any editor who visits the page and can call the Authoring API within their permissions. `HttpOnly` cookies and the admin's Content Security Policy do not stop same-origin requests.
 
-Actions requiring step-up verification still require the user, unless they stepped up a moment ago.
+[Step-up verification](/docs/topics/security#approvals-and-passkey-step-up) still applies on a shared hostname. Privileged actions require verification within the last 10 minutes, controlled by `Aronia:Approvals:StepUpWindow`.
 
 Give the CMS its own hostname alongside the site's origin:
 
@@ -42,7 +42,7 @@ Give the CMS its own hostname alongside the site's origin:
 - Any other hostname, such as the IP address a load balancer probes, gets the site's pages and `/health`. If not every rendered site has an origin distinct from the CMS, other hostnames also get the CMS routes.
 - Your app's own endpoints and static files respond on every hostname. An endpoint that renders a site page, such as a search page, returns `404` on the CMS hostname.
 
-Two hostnames under one domain (`www.example.com` and `cms.example.com`) are enough because browsers treat them as two origins. The host reads the `Host` header, so a proxy in front must pass it on.
+Two hostnames under one domain (`www.example.com` and `cms.example.com`) are enough because browsers treat them as two origins. The host reads the [`Host` header](/docs/how-to/deploy#3-trust-your-reverse-proxy), so a proxy in front must pass it on.
 
 `dotnet aronia doctor` reports a site that shares the CMS hostname as a note (`sharedHostName`), not a warning. Outside development, the host logs a warning at startup for each site it renders at the CMS address. If you keep a single hostname, avoid loading third-party scripts on site pages and send a strict Content Security Policy.
 

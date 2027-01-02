@@ -55,7 +55,7 @@ Authorization: Bearer aru_…
 
 | Token | Prefix | Source |
 | --- | --- | --- |
-| Personal access token | `aru_` | `tokens.create`, with scopes (when omitted, a `*` creator gets all scopes except `statistics:collect`, another creator gets their scopes minus `statistics:collect`, and a read token gets no scopes) and an expiration (90 days by default, at most one year). |
+| Personal access token | `aru_` | `tokens.create`, with scopes and an expiration (90 days by default, up to one year). When scopes are omitted, a `*` creator gets `Scopes.Default` (every scope except `statistics:collect`, `forms:submit`, and `forms:read`), other creators get their scopes filtered to `Scopes.Default`, and a read token gets no scopes. |
 | Service token | `ars_` | `tokens.create` with `kind: "service"` and roles, for automation that cannot use OAuth client credentials. Requires `tokens.manage`. |
 | OAuth access token | `aro_` | Issued by Aronia's OAuth server via CLI browser or device sign-in, a service client's `arcs_` secret, or an admin session. Session-bound tokens are valid for at most 15 minutes. Tokens issued for the remote MCP server (`/mcp`) are not accepted here, and vice versa. |
 
@@ -84,7 +84,7 @@ Each endpoint has a method and a path from the catalog. Operation inputs are bou
 | Path | Route parameters (`{entry}`, `{changeset}`) bind to the matching input property. Entries can be identified by ID, `id:locale`, or a page's published path or URL with escaped slashes (`/entries/%2Fabout`). |
 | Query string | Other input properties bind from `name=value`. Arrays accept comma-separated values or repeated parameters, and `null` is the literal `null`. `GET` endpoints read their whole input this way. |
 | Body | JSON object with `Content-Type: application/json` (`{}` for an empty body). Only `POST /uploads` accepts `multipart/form-data`. |
-| Body size | At most 30 MB for `plans.apply`, `plans.check`, and `sync.push` (configurable), 16 MiB for `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, and `graphql.registerDocuments`, and 1 MiB for every other operation. The catalog gives each operation's own limits on lists and texts too. A larger input fails with `usage`/`tooComplex`. |
+| Body size | At most 30,000,000 bytes for `plans.apply`, `plans.check`, and `sync.push` (configurable), 16 MiB for `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, `drafts.checkpoint`, and `graphql.registerDocuments`, and 1 MiB for every other operation. The catalog gives each operation's own limits on lists and texts too. A larger input fails with `usage`/`tooComplex`. |
 
 If a property appears in both the path and body, its values must match; a query string property cannot duplicate one in the path or body. Mismatches, duplicates, or unknown properties fail with `usage`/`badInput`. Unknown properties are also refused inside nested objects (such as grants, list operations, and plan steps); the error names the unknown property and lists the valid ones. `dryRun` and `confirmToken` in the query string are read by the API itself and are never bound to the operation's input.
 
@@ -325,6 +325,7 @@ Every operation in the built-in catalog is listed below with its HTTP method and
 | `PATCH /entries/{entry}` | `entries.update` | `content:write` | Change fields of a draft with a [field patch](/docs/ref/authoring-api#field-patches). |
 | `PUT /entries/{entry}/parts/{locale}` | `entries.replacePart` | `content:write` | Replace an entire draft part. |
 | `POST /entries/{entry}/locales` | `entries.addLocale` | `content:write` | Add a variant in another locale, empty or copied from one. A copy leaves out fields the caller can't set, with a `fieldNotCopied` warning. |
+| `POST /entries/{entry}/align-list` | `entries.alignList` | `content:write` | Give one localized component list the same items in every language, in drafts: `field`, and `from` for the language whose items and order come first. `checkpoints` in the result names a saved version of each changed language. See [Matching a list in use](/docs/topics/schema-migrations#matching-a-list-in-use). |
 | `POST /entries/approvers` | `entries.approvers` | `content:write` | Who could approve these entries' unpublished edits: up to three `names`, the `count` of people besides you, and whether `you` can. `null` when there is nothing to approve. |
 | `POST /entries/{entry}/validate` | `entries.validate` | `content:read` | Validate what publishing the entry's shared drafts would put on the site, without publishing. `locales` and `invariant` choose the first entry's parts, as in `entries.publish`; `with` names up to 100 more entries to judge together, each with all its pending parts. It doesn't say who may publish. |
 | `POST /entries/{entry}/publish` | `entries.publish` | `content:publish` | Publish an entry's shared drafts: the invariant part and every variant with unpublished changes, unless narrowed. `locales` picks variants (`[]`: the invariant part alone), `invariant: false` leaves out the invariant draft. `with` adds other entries in the same transaction. `publishUntil` sets an end time on the chosen `locales` or on `publishUntilLocales` (`[]`: the whole entry). |
@@ -379,7 +380,7 @@ Every operation in the built-in catalog is listed below with its HTTP method and
 - The stream sends `retry: 3000`, an `id` on `ready` and each `change`, and a `: keep-alive` comment after 15 seconds with nothing else to send. It checks the actor again every 30 seconds and ends with `expired` when the token or permissions stop.
 - Hints are filtered by readable sites and changesets. Entry, changeset, draft, presence, and claim hints need content access; other hints need the `admin` scope and `audit.read`. Entry and changeset hints follow the same rules as `entries.events`.
 - Presence reports every 15 seconds and lapses 45 seconds after the last report; an agent's successful write shows it for 60 seconds, for up to the first 50 entries an operation writes. Presence writes no events. The operations refuse with `refused`/`liveOff` when `Aronia:Live:Enabled` is `false`.
-- At most `Aronia:Live:StreamsPerToken` (4) live streams may be open per token and `Aronia:Live:Streams` (200) per replica; past that the host returns `rate_limited`/`tooManyStreams`.
+- At most `Aronia:Live:StreamsPerToken` (4) live streams may be open per token, `Aronia:Live:StreamsPerPerson` (20) per person and `Aronia:Live:Streams` (200) per replica; past that the host returns `rate_limited`/`tooManyStreams`.
 - A cursor (`since` or `Last-Event-ID`) is at most 100 characters. A change hint lists at most 100 changed field names. A reader whose queue fills (256 messages) gets `reset` instead of the backlog, and reads everything again.
 
 #### Edit leases and field claims

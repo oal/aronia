@@ -181,7 +181,7 @@ The input is checked against the job's contract first and throws an `ArgumentExc
 | `ConcurrencyKey` | Allows one running run per key for this run. Overrides the definition's key. |
 | `NotBefore` | Prevents the run from starting before this time. |
 
-Pick `Key` when only the latest request matters (such as rebuilding an index once after several changes). Pick `ConcurrencyKey` when every run must execute in order, one at a time per resource.
+Pick `Key` when one run with the first request's input is enough (such as rebuilding an index once after several changes). When the latest input matters, queue without a key. Pick `ConcurrencyKey` when every run must execute in order, one at a time per resource.
 
 ## What a run gets
 
@@ -199,7 +199,7 @@ Pick `Key` when only the latest request matters (such as rebuilding an index onc
 
 ## Retries, timeouts and leases
 
-An attempt fails if it throws an exception or runs past `Timeout`. When attempts remain, the run is queued again with the same ID and input after a 30-second delay that doubles with each attempt (30 s, 60 s, 120 s, and so on). After `MaxAttempts` attempts, the run fails permanently and records the last error.
+An attempt fails if it throws an exception or runs past `Timeout`. When attempts remain, the run is queued again with the same ID and input after a 30-second delay that doubles with each attempt (30 s, 60 s, 120 s, and so on, with no cap). After `MaxAttempts` attempts, the run fails permanently and records the last error.
 
 An [operation](/docs/ref/authoring-api) that waits too long for another operation (`changesetBusy`, `entriesBusy`, or `writeBusy`) does not fail the attempt. The job waits and runs it again until `Timeout`, and the error then names what it waited for. An operation that may already have acted outside Aronia, such as `webhooks.test`, is not run again.
 
@@ -248,7 +248,7 @@ Aronia declares its maintenance as jobs, listed by `dotnet aronia jobs ls` along
 | `blobs.collect` | `0 4 * * *` | Removes uploaded files nothing references anymore, after a day's grace. Destructive. |
 | `transforms.cleanup` | `15 4 * * *` | Removes cached image transforms unused for 30 days. |
 | `statistics.prune` | `15 4 * * *` | Removes expired [statistics](/docs/topics/statistics) and counts belonging to purged entries or removed sites (when `Aronia.Statistics` is registered). Destructive. |
-| `forms.prune` | `25 4 * * *` | Removes [form submissions](/docs/topics/forms) whose time is up (when `Aronia.Forms` is registered). Destructive. |
+| `forms.prune` | `25 4 * * *` | Removes [form submissions](/docs/topics/forms) whose time is up, and the recipients of a form a day after it was deleted when it has no submissions left (when `Aronia.Forms` is registered). Destructive. |
 | `forms.email` | None (queued when a form is sent) | Emails a form submission to the form's recipients (when `Aronia.Forms` is registered). |
 | `storage.backup` | `45 2 * * *` (default when `Aronia:Storage:Sqlite:Backup:Schedule` is unset, or set to another cron, interval, or `off`) | Copies the database and checks the copy, on [SQLite storage](/docs/how-to/sqlite) only. Off in development. |
 | `transforms.avif` | `*/15 * * * *` | Generates AVIF renders in the background. |

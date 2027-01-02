@@ -16,7 +16,7 @@ The EF Core bridge translates `d.Field(...)` calls in LINQ queries to SQL over p
 
 ## Filter and sort on fields
 
-`d.Field(x => x.Property)` reads a single field inside a LINQ query. On PostgreSQL, it translates to `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)`, matching the Query API's `where` expression. On SQLite, it reads a scalar with `doc -> 'fields' ->> 'key'`.
+`d.Field(x => x.Property)` reads a single field inside a LINQ query. On PostgreSQL, it translates to `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)`, matching the [Query API](/docs/ref/query-api)'s `where` expression. On SQLite, it reads a scalar with `doc -> 'fields' ->> 'key'`.
 
 Filtering on a `[Filterable]` field uses its value index for a single-locale query. Sorting on any field other than a `[Sortable]` text field compares stored values using the database's collation. A field with neither `[Filterable]` nor `[Sortable]` has no index.
 
@@ -72,7 +72,7 @@ Unsupported `Field` usage throws when EF Core compiles the query (on first execu
 
 On a host running an older model than the database's applied model, `Field` follows the applied model. It finds the field by key history under its applied key and uses the applied model's kind and sort rule. If the applied model removed the field or it cannot be identified unambiguously, query compilation fails with an error naming the field and stating that the host runs an older model. Once the host has followed the plan, the field never silently returns empty.
 
-The schema follower checks for applied plans every ten seconds. Between another host applying a plan and this host noticing it, this host still reads with its previous view. During that window, a newly renamed field reads as `null` and filters on it match nothing.
+The schema follower checks for applied plans every ten seconds once ready, and every two seconds until then. Between another host applying a plan and this host noticing it, this host still reads with its previous view. During that window, a newly renamed field reads as `null` and filters on it match nothing.
 
 ## Comparing your columns with content
 
@@ -115,7 +115,7 @@ var synced = await db.Syncs.AnyAsync(s => s.At == published);
 
 ## Other differences on SQLite
 
-- SQLite storage supports only one host process, and your `DbContext` runs inside it.
+- [SQLite storage](/docs/how-to/sqlite) supports only one host process, and your `DbContext` runs inside it.
 - A transaction on your `DbContext` never spans changes to Aronia content.
 - Content fields sort `null` and empty values last in ascending order, matching PostgreSQL. Your own columns keep SQLite's default order (nulls first). Text fields without `[Sortable]` sort byte-by-byte.
 - Holding an open read transaction over content prevents SQLite from checkpointing Aronia's WAL file, so the log grows until the transaction ends.

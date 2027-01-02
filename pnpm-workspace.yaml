@@ -10,6 +10,7 @@ overrides:
   "@testing-library/user-event": 14.6.13
   "@rollup/pluginutils": 5.5.1
   brace-expansion: 5.0.13
+  js-yaml: 4.3.3
 # A version published less than three days ago (the unit is minutes) isn't taken: most bad releases are found and withdrawn
 # sooner. pnpm holds the whole lock to it on every install, a frozen one too. Our own packages don't wait. An update that
 # can't wait gets a line below with its exact version (CONTRIBUTING.md, "Dependencies").

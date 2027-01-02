@@ -4254,7 +4254,7 @@
           {
             "code": "rate_limited",
             "reason": "tooManyStreams",
-            "description": "Too many long-lived streams are open for the token or on the replica.",
+            "description": "Too many long-lived streams are open for the token, for the person or on the replica.",
             "hint": "Close another stream, or wait for one to end."
           },
           {

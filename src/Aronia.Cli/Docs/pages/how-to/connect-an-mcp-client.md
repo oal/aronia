@@ -8,11 +8,11 @@ Connect Claude Code, Codex, Cursor, Gemini CLI, or another MCP client to an Aron
 >
 > - Remote clients connect to `/mcp` and sign in with OAuth 2.1. Register `AddMcp()` on the host and run `claude mcp add --transport http aronia https://cms.example.com/mcp` ([Connect to the remote server](/docs/how-to/connect-an-mcp-client#connect-to-the-remote-server)).
 > - Local coding agents run `dotnet aronia mcp`, which checks `ARONIA_TOKEN`, a stored agent token, the local developer identity, and the user's sign-in in that order ([Connect to the stdio server](/docs/how-to/connect-an-mcp-client#connect-to-the-stdio-server)).
-> - Run `dotnet aronia skill install` to generate the agent skill. By default it writes `.claude/skills/aronia` next to `aronia.json`, and `--user` writes `~/.claude/skills/aronia` ([Install the agent skill](/docs/how-to/connect-an-mcp-client#install-the-agent-skill)).
+> - To add or update the project's agent files, see [Add agent files to an existing project](/docs/how-to/agent-files).
 > - The stdio server starts even without credentials, but listing or calling tools fails. Tokens for `/mcp` and the Authoring API are not interchangeable ([Troubleshooting](/docs/how-to/connect-an-mcp-client#troubleshooting)).
 > - Verify the setup by listing tools, calling `whoami` and `describe_schema`, and checking that stdio-only tools appear only on the stdio server ([Check that it worked](/docs/how-to/connect-an-mcp-client#check-that-it-worked)).
 
-Connect Claude Code, Codex, Cursor, Gemini CLI, or another MCP client to an Aronia host, sign it in, and check which tools it can use. You can connect to the remote server over HTTP, run the stdio server through the `aronia` CLI, or install the generated agent skill for a coding agent working in your repository.
+Connect Claude Code, Codex, Cursor, Gemini CLI, or another MCP client to an Aronia host, sign it in, and check which tools it can use. You can connect to the remote server over HTTP, run the stdio server through the `aronia` CLI, or add the project's agent files for a coding agent working in your repository: see [Add agent files to an existing project](/docs/how-to/agent-files).
 
 ## What you need
 
@@ -30,7 +30,9 @@ To connect Claude Code:
 claude mcp add --transport http aronia https://cms.example.com/mcp
 ```
 
-The first connection requires OAuth authorization. The server responds with `401` and a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource/mcp` with the default scopes `content:read content:write`. Your client reads that metadata, registers using a Client ID Metadata Document or dynamic registration, signs you in, and shows a consent page. The consent page always offers `content:read`, plus `content:write`, `content:publish`, and `content:delete` up to what your grants allow. Tool calls run as the signed-in user, narrowed to the scopes you consented to and marked as an agent whose client is the MCP host.
+The first connection requires OAuth authorization. The server responds with `401` and a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource/mcp` with the default scopes `content:read content:write`. Your client reads that metadata, registers using a Client ID Metadata Document or dynamic registration, signs you in, and shows a consent page.
+
+The consent page offers the scopes the client requested, filtered to what your grants allow. Without a requested scope list, the server defaults to `content:read content:write`. Tool calls run as the signed-in user, narrowed to the scopes you consented to and marked as an agent whose client is the MCP host.
 
 See [Remote server authentication](/docs/ref/mcp-tools#remote-server-authentication) for the full token rules.
 
@@ -56,18 +58,6 @@ To run it from a `.mcp.json` next to `aronia.json`:
 `--env` (or `ARONIA_ENV`) also accepts the host's URL directly. The stdio server fetches the host's operation catalog once when its tools are first listed or called, and keeps it until it exits. Closing standard input exits the server, even while waiting for a confirmation or approval response.
 
 See [Stdio server authentication](/docs/ref/mcp-tools#stdio-server-authentication) for the server's token and instruction details.
-
-## Install the agent skill
-
-For coding agents that use the CLI inside your repository, `dotnet aronia skill install` generates an agent skill (`SKILL.md` and `reference.md`) from the host's operation catalog and your project's schema. It gives coding agents a concise reference to your content types, plan value formats, CLI commands, and safety rules.
-
-When the project has a C# model, the skill also includes model and front-end guidance. The model guidance maps each C# field type to its Aronia field kind and notes what to use instead when a type is not supported. If the CLI detects your front end from the project files (TanStack Start/React, Astro, or Razor), it includes one short example with sample types for that stack. Otherwise, or for a headless project, it includes a short pointer instead.
-
-By default, the command writes the skill to `.claude/skills/aronia` next to `aronia.json`. If there is no `aronia.json` in the current directory or above, it writes to `~/.claude/skills/aronia` instead. Pass `--out <dir>` to write to another folder, or `--user` to install into `~/.claude/skills/aronia` for all projects. Agents prefer the user-level copy over a project-level copy. Passing `--skill` to `dotnet new aronia` includes a repository skill from the start, and `dotnet aronia dev` updates it after codegen unless you customize it manually.
-
-If `aronia.json` lives in a subfolder of a git repository and no skill exists at the repository root, installing next to `aronia.json` warns that an agent started at the root will not find it and prints the `--out` command to write a root copy. It never writes to the root automatically. `dotnet aronia doctor` checks a skill at the repository root too when one exists.
-
-See [`aronia skill install`](/docs/ref/cli#aronia-skill-install) for every option.
 
 ## Troubleshooting
 

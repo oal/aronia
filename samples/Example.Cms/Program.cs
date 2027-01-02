@@ -20,7 +20,9 @@ using Aronia.Statistics;
 // or on Postgres, the default here (see samples/AGENTS.md, "Running the sample site"):
 //
 //   podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
-//   dotnet run --project samples/Example.Cms
+//   ConnectionStrings__aronia="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=aronia_example" dotnet run --project samples/Example.Cms
+//
+// No credentials are committed: ConnectionStrings:aronia and Aronia:Authoring:DevelopmentToken come from the environment.
 //
 // The system schema migrates and the content model's schema plan applies at startup. Uploads are kept under
 // data/blobs (Blobs:Root overrides it), or in S3 (or MinIO) when Aronia:Blobs:S3:Bucket is set, and images are rendered

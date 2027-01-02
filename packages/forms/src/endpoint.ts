@@ -60,6 +60,11 @@ export interface FormEndpointOptions {
   timeoutMs?: number;
   /** The address the endpoint answers at. Default `/__aronia/form`. */
   path?: string;
+  /**
+   * The site's own public origins (`https://www.example.com`), for a server behind a proxy whose request URL is an
+   * internal address. `X-Forwarded-Host` is never trusted.
+   */
+  publicOrigins?: readonly string[];
   /** The response header a drawn-again page's cache tags are in, removed from the answer. Default `Cache-Tag`. */
   tagHeader?: string;
   /**
@@ -336,7 +341,7 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
     const json = wantsJson(request);
     let body;
     try {
-      if (!isSameOriginPost(url, (name) => request.headers.get(name))) {
+      if (!isSameOriginPost(url, (name) => request.headers.get(name), options.publicOrigins === undefined ? {} : { publicOrigins: options.publicOrigins })) {
         return json ? jsonAnswer(403, { status: "error" }) : emptyAnswer(403);
       }
       if (options.beforeRead && (await options.beforeRead(request))) {

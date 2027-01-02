@@ -110,7 +110,7 @@ public sealed class OnArticlePublished : IEventHandler
 
 Outside event handlers, inject `IJobQueue`, which queues the run in its own transaction and wakes the worker. Call `QueueAsync<TJob, TInput>(input, options, ct)` for a job with input, or `QueueAsync<TJob>(options, ct)` for one without.
 
-Use `Key` when the latest request is all that matters (rebuild an index once, however many changes came in meanwhile). Use `ConcurrencyKey` when every run must happen, in order, one at a time per thing. [Queue options](/docs/ref/handlers-and-jobs#queue-options) lists every option, what `QueueAsync` returns, and the errors it throws.
+Use `Key` to collapse duplicate requests while a run with that key is waiting to start. Later calls return the waiting run and its input. Use `ConcurrencyKey` when every run must happen, in order, one at a time per thing. [Queue options](/docs/ref/handlers-and-jobs#queue-options) lists every option, what `QueueAsync` returns, and the errors it throws.
 
 ## Change content from a job
 

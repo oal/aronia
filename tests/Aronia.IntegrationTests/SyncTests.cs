@@ -2649,6 +2649,46 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("members", await Database.ScalarTextAsync(target, "SELECT effective_visibility FROM aronia.entries WHERE id = $1", Guid.Parse(below)));
     }
 
+    /// <summary>A change that can't be written is set aside alone: what the source took down or narrowed beside it still comes over.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_the_source_took_down_or_narrowed_comes_over_beside_changes_that_need_care_or_are_set_aside(bool push)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var gone = await Routes.PageAsync(source, "gone", root);
+        var hidden = await Routes.PageAsync(source, "hidden", root);
+        var linked = await Routes.PageAsync(source, "linked", root);
+        var linking = await Routes.PageAsync(source, "linking", root);
+        (await source.Authoring.PatchJson($"entries/{linking}", new JsonObject { ["set"] = new JsonObject { ["links"] = LinkTo(linked) } })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(source, linking);
+        await WaitForFeedAsync(source, items => Shows(items, linking) && Shows(items, hidden));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, push, null)).Last);
+        var since = await CursorAsync(target);
+        var taken = await Routes.PageAsync(target, "taken", root);
+
+        // A page moved under a new one, one that links to a deleted one, and a new one whose address the target has taken.
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{linked}/delete")).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PatchJson($"entries/{linking}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(source, linking);
+        var clash = await Routes.PageAsync(source, "taken", root);
+        (await source.Authoring.PostJson($"entries/{gone}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        await HideAsync(source, hidden);
+        await WaitForFeedAsync(source, items => Shows(items, clash) && Shows(items, gone, i => !i.Live) && Shows(items, hidden, i => i.Visibility is not null), since);
+
+        var (reported, last) = await BringAsync(source, target, push, since);
+        Assert.Equal("published", last);
+        Assert.Equal([clash], reported.Keys);
+        Assert.Equal(0, await LivePartsAsync(target, gone));
+        (await target.Query.GetJson($"entries/{hidden}?site=main")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "restricted");
+        Assert.Equal(1, await LivePartsAsync(target, taken));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

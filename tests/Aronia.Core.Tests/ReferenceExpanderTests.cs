@@ -150,6 +150,22 @@ public sealed class ReferenceExpanderTests
         Assert.Equal("""{"key":"m","type":"part","sys":{"ref":null},"fields":{"text":"m"}}""", values["parts"]![0]!["fields"]!["inner"]!["fields"]!["more"]![0]!.ToJsonString());
     }
 
+    /// <summary>One as storage writes it is completed in place, and any other is made anew: what is read is the same.</summary>
+    [Theory]
+    [InlineData("""{ "key": "k", "type": "part", "fields": { "text": "t" } }""", """{"key":"k","type":"part","sys":{"ref":null},"fields":{"text":"t"}}""")]
+    [InlineData("""{ "type": "part", "fields": { "text": "t" }, "key": "k" }""", """{"key":"k","type":"part","sys":{"ref":null},"fields":{"text":"t"}}""")]
+    [InlineData("""{ "key": "k", "type": "part", "fields": { "text": "t" }, "extra": 1 }""", """{"key":"k","type":"part","sys":{"ref":null},"fields":{"text":"t"}}""")]
+    [InlineData("""{ "key": "k", "type": "part", "ref": null }""", """{"key":"k","type":"part","sys":{"ref":null},"fields":{}}""")]
+    [InlineData("""{ "key": "k", "type": "part", "fields": null }""", """{"key":"k","type":"part","sys":{"ref":null},"fields":{}}""")]
+    [InlineData("""{ "type": "part" }""", """{"key":null,"type":"part","sys":{"ref":null},"fields":{}}""")]
+    public async Task An_embedded_component_is_read_in_one_shape(string stored, string read)
+    {
+        var values = await ExpandAsync($$"""{ "parts": [ {{stored}}, {{stored}} ] }""", new Dictionary<Guid, JsonObject>());
+        Assert.Equal($"[{read},{read}]", values["parts"]!.ToJsonString());
+        values = await ExpandAsync($$"""{ "parts": [ { "key": "o", "type": "part", "fields": { "inner": {{stored}} } } ] }""", new Dictionary<Guid, JsonObject>());
+        Assert.Equal(read, values["parts"]![0]!["fields"]!["inner"]!.ToJsonString());
+    }
+
     [Fact]
     public async Task References_in_a_circle_end_as_stubs()
     {

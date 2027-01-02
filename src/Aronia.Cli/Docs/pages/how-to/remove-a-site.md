@@ -85,7 +85,7 @@ dotnet aronia schema plan --json
 ```
 
 - In development, run `dotnet aronia schema apply --allow-destructive`.
-- In any non-development environment, including staging and production, `--allow-destructive` alone is refused. The host starts with the plan pending. The Query API keeps serving while authoring waits. Have a person approve the plan in the browser after stepping up (`dotnet aronia schema approve`), then run `dotnet aronia schema apply --plan <planHash>`.
+- In any non-development environment, including staging and production, `--allow-destructive` alone is refused. The host starts with the plan pending. The Query API keeps serving while authoring waits. Have a person [approve the plan](/docs/how-to/apply-a-schema-change) in the browser after stepping up (`dotnet aronia schema approve`), then run `dotnet aronia schema apply --plan <planHash>`.
 
 ## What the step removes
 
@@ -101,7 +101,7 @@ Files stay with their assets because assets are shared; the `blobs.collect` job 
 ## Check that it worked
 
 - `dotnet aronia schema status` shows nothing pending, and the admin no longer offers the site.
-- **System → Sites** in the admin and `dotnet aronia doctor` show only the remaining sites.
+- [**System → Sites**](/docs/editor-guide/system#sites) in the admin and `dotnet aronia doctor` show only the remaining sites.
 - In the admin under **System**, check any webhooks that were filtered to the site.
 
 Removing a single locale from a site is not supported yet.

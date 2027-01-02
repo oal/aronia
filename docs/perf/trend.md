@@ -72,3 +72,17 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | Run | First seed | Unchanged seed | Allocated | Statements | Autosave | Publish | Publish 50 | A page | Start | Empty | At most | After the work |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-17 `0363b709` Baseline | 2.3 s | 852 ms | 517 MB | – | 12.4 ms | 14.1 ms | 55.0 ms | 7.19 ms | 700 ms | 57.9 MB | 265 MB | 231 MB |
+
+## small, the small site, AMD Ryzen 9 5900HS with Radeon Graphics, 8 threads, 16 GB
+
+| Run | First seed | Unchanged seed | Allocated | Statements | Autosave | Publish | Publish 50 | A page | Start | Empty | At most | After the work |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2027-01-01 `cc07186a` CPU and memory pass, before | 3.7 s | 802 ms | 121 MB | – | 12.6 ms | 38.7 ms | 359 ms | 4.50 ms | 1 189 ms | 65.5 MB | 257 MB | 258 MB |
+| 2027-01-01 `448df698` CPU and memory pass, after | 3.5 s | 644 ms | 63.4 MB | – | 16.4 ms | 41.3 ms | 373 ms | 3.58 ms | 1 150 ms | 65.3 MB | 267 MB | 273 MB |
+
+## vps, the small site, AMD Ryzen 9 5900HS with Radeon Graphics, 8 threads, 16 GB
+
+| Run | First seed | Unchanged seed | Allocated | Statements | Autosave | Publish | Publish 50 | A page | Start | Empty | At most | After the work |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2027-01-01 `cc07186a` CPU and memory pass, before | 4.3 s | 651 ms | 121 MB | 61.8 | 37.9 ms | 63.6 ms | 373 ms | 8.83 ms | 1 357 ms | 75.2 MB | 263 MB | 264 MB |
+| 2027-01-01 `448df698` CPU and memory pass, after | 4.2 s | 494 ms | 66.2 MB | 62.2 | 37.9 ms | 60.3 ms | 373 ms | 7.70 ms | 1 360 ms | 74.5 MB | 253 MB | 248 MB |

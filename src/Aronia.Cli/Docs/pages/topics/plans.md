@@ -68,7 +68,7 @@ Applying a plan again creates no draft or changeset for an asset referenced by m
 
 `dotnet aronia apply <plan>` applies a plan file, and `dotnet aronia seed` applies the project's default seed plan from `aronia.json`, with `--if-empty` to skip when the database already has entries. Every step writes into one [changeset](/docs/topics/changesets). Its name comes from `changeset.title`, and `changeset: { id: … }` at the top of a plan writes into that existing open changeset instead.
 
-The plan's `publish: true` publishes the changeset once every step is written and validates. `publish: false` (the default), or `--no-publish` on the command line, keeps the changeset open so you can validate, preview and publish it yourself. A plan that changes nothing creates no changeset.
+The plan's `publish: true` publishes the changeset once every step is written and validates. `publish: false` (the default), or `--no-publish` on the command line, keeps the changeset open so you can validate, preview and publish it yourself. A plan that changes nothing creates no changeset. A large plan applies as a resumable run instead of in one transaction.
 
 For the apply commands, large runs, warnings and failed runs, see [Import content](/docs/how-to/import-content). To check a plan without applying it, see [Check a plan before applying it](/docs/ref/plan-format#check-a-plan-before-applying-it). To write content back into a plan, see [Export content to a plan](/docs/how-to/export-content).
 

@@ -19,6 +19,8 @@ site runs on this one in [02](../../docs/spec/02-architecture.md#sqlite-storage)
 - **Stopping a read** goes through the session's progress handler, never `sqlite3_interrupt`, which could reach the connection's next read. A session that writes is never stopped.
   A full disk undoes the transaction by itself, so a session checks that it is still there before it writes on.
 - **Loops are cheap, statements are not saved.** What Postgres does in one large statement to save round trips is a loop in C# here, with a fixed number of statements.
+- **A parameter compared with a column that partial indexes name is written `+$4`** (`kind`, `state`). Bare, SQLite plans by its value and compiles the statement again each time
+  it is bound, which cost more than finding a route.
 - **Search.** Everything that reads text is C# (`SearchText`, `SearchTerms`), and a query never reaches FTS5 as its own syntax. Triggers on the search documents are the index's only writers.
   A stemmer isn't safe to share between threads.
 - A run that dies at its start with "Internal CLR error (0x80131506)" on a Linux distribution's build of .NET is the runtime's: run it on Microsoft's build before looking here.

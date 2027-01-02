@@ -254,7 +254,7 @@ public static class ReasonCatalog
         Info(UnavailableReason.RestoredDatabase, "The database belongs to another environment (a restored copy): jobs, webhooks, email and other outbound work are off here.",
             "Check that nothing in it points at the other environment, then run aronia env adopt (environment.adopt) to make it this environment's."),
 
-        Info(RateLimitedReason.TooManyStreams, "Too many long-lived streams are open for the token or on the replica.", "Close another stream, or wait for one to end."),
+        Info(RateLimitedReason.TooManyStreams, "Too many long-lived streams are open for the token, for the person or on the replica.", "Close another stream, or wait for one to end."),
         Info(RateLimitedReason.TooManyEmails, "Too many emails went to the address in the last hour.", "Wait an hour, or check the address."),
         Info(RateLimitedReason.BudgetSpent, "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).", "Wait for the next day (UTC), or ask an administrator to raise the budget."),
         Info(RateLimitedReason.TooManySessions, "The person has as many MCP sessions as one may (Aronia:Mcp:MaxSessionsPerPerson), each with a request running or its event stream open.", "Close an assistant that isn't used, then connect again."),

@@ -8,7 +8,7 @@ Connect an Astro front end using the middleware, catch-all page, templates, comp
 >
 > - Create the client in a server-only module with `ARONIA_URL` and, when needed, `ARONIA_READ_TOKEN` ([Set up a project](/docs/how-to/astro-front-end#set-up-a-project)).
 > - The [middleware](/docs/how-to/astro-front-end#the-middleware) handles preview, revalidation, and statistics, attaches `Astro.locals.aronia`, and sets `Cache-Tag` and `Cache-Control`. In production, set `ARONIA_ALLOWED_HOSTS` and never set `security.allowedDomains` to `[{}]`.
-> - [The catch-all page](/docs/how-to/astro-front-end#the-catch-all-page) calls `resolvePage`. `404` and `410` render `src/pages/404.astro`, `500` renders `src/pages/500.astro`, and static builds use `@aronia-cms/astro/loader` ([Static builds](/docs/how-to/astro-front-end#static-builds)).
+> - [The catch-all page](/docs/how-to/astro-front-end#the-catch-all-page) calls `resolvePage`. `404` and `410` render `src/pages/404.astro`, `500` renders `src/pages/500.astro`, and static builds use `@aronia-cms/astro/loader` ([Static builds](/docs/how-to/astro-front-end#static-builds)). Unless `404.astro` is prerendered, a `410` returns a short plain-text response.
 > - Register templates with `defineTemplates` ([Templates](/docs/how-to/astro-front-end#templates)) and render components with `RichText`, `ComponentList`, and `ComponentItem` ([Component views](/docs/how-to/astro-front-end#component-views)). Missing templates and views fail TypeScript compilation unless you add a `fallback` or map a type to `null`.
 > - Omit `site` to serve [several sites](/docs/how-to/astro-front-end#several-sites) by hostname, and read lists in page frontmatter ([Lists and menus](/docs/how-to/astro-front-end#lists-and-menus)). See [Astro package](/docs/ref/js/astro) for all options.
 
@@ -19,14 +19,14 @@ Connect an Astro front end using the middleware, catch-all page, templates, comp
 The project template ships the front end alongside the host, the model, and the tests:
 
 ```sh
-dotnet new aronia -n Example --frontend astro
+aronia new Example --frontend astro --yes
 ```
 
-Add `--starter blog` for a finished blog with numbered pages, search, a feed, and a component inside rich text to copy from.
+Without the CLI installed, [Create a project](/docs/tutorial/create-a-project) shows the `dnx` command. Add `--starter blog` for a finished blog with numbered pages, search, a feed, and a component inside rich text to copy from.
 
 The front end lives in `web/`. Running `dotnet aronia dev` or `aspire run` starts it with the database, the host, and the initial seed when the database is empty. By default, the front end runs on port 5181 and the host runs on port 5180. You can change these ports with `--web-port` and `--cms-port` when scaffolding, or through `dev.webPort` in `aronia.json`.
 
-The front end reads from the host at `ARONIA_URL` and uses `ARONIA_READ_TOKEN` when configured. Only the development server and Vitest tests use a default address. Set `ARONIA_URL` when using another test runner, and always set it in production because the built server does not start without it. Run `npm run codegen` after changing the C# model to regenerate `src/aronia.gen.ts`.
+The front end reads from the host at `ARONIA_URL` and uses [`ARONIA_READ_TOKEN`](/docs/how-to/restrict-content#read-tokens) when configured. Only the development server and Vitest tests use a default address. Set `ARONIA_URL` when using another test runner, and always set it in production because the built server does not start without it. Run `npm run codegen` after changing the C# model to regenerate `src/aronia.gen.ts`.
 
 The starter creates the client in a server-only module, so the host's URL and a read token never reach the browser:
 
@@ -145,9 +145,9 @@ export const templates = defineTemplates<Schema>()({
 
 A missing template for a page type is a TypeScript error, so adding a page type to the C# model and running codegen highlights the templates left to create. You can add a `fallback` template to cover any remaining types.
 
-A template's optional `head` sets the page's `title`, `description`, `noIndex`, `canonical`, and `image` (a share image for Open Graph and Twitter cards). `pageHead` forwards those fields to `seoHead`, which writes the canonical link, `hreflang` alternates, robots meta tag, share image tags, and structured data.
+A template's optional `head` sets the page's `title`, `description`, `noIndex`, `canonical`, `image` (a share image for Open Graph and Twitter cards), `type` (default `website`), and `shareTitle` (an `og:title` override). `pageHead` forwards those fields to `seoHead`, which writes the canonical link, `hreflang` alternates, robots meta tag, Open Graph tags, share image tags, and structured data.
 
-Setting `noIndex: true` asks search engines not to index the page. A page in preview or on a non-indexable site always renders `noindex`, and a template cannot remove it. `jsonLd` provides structured data describing the page. Each template receives the typed `entry`:
+Setting `noIndex: true` asks search engines not to index the page. A page in preview or on a non-indexable site always renders `noindex`, and a template cannot remove it. `jsonLd` provides structured data describing the page, and `componentJsonLd` adds what its component views contribute, after the template's nodes. A view gets a `jsonLd` of its own with `defineComponentView`, and `componentJsonLd` or `richTextComponentJsonLd` collects its components' nodes in render order; see [JavaScript packages](/docs/ref/js/client#aronia-cms-react). Each template receives the typed `entry`:
 
 ```astro
 ---
@@ -168,9 +168,9 @@ const editable = editableFor(Astro.locals.aronia.preview);
 </article>
 ```
 
-`image` is `{ url, alt?, width?, height? }` or `null`. Build it from an asset stub with `shareImageOf(asset, preset?)` from `@aronia-cms/client`, which returns a JPEG or PNG transform for link previews, or `null` for an SVG, a file the host doesn't transform, or a preset that allows neither JPEG nor PNG.
+`image` is `{ url, alt?, width?, height? }` or `null`. Build it from an asset stub with [`shareImageOf(asset, preset?)`](/docs/ref/js/client#images) from `@aronia-cms/client`, which returns a JPEG or PNG transform for link previews, or `null` for an SVG, a file the host doesn't transform, or a preset that allows neither JPEG nor PNG.
 
-`seoHead` writes `og:image` and `twitter:card` (`summary_large_image`), plus `og:image:alt`, `og:image:width`, and `og:image:height` when the image carries them. Relative image URLs are made absolute on the site's origin, while absolute URLs are kept as-is. Without a site origin or `baseUrl`, `seoHead` omits the share image. It writes no other Open Graph tags, and template head text and image text pass through `stegaClean`.
+`seoHead` writes `og:title`, `og:description`, `og:type` (default `website`), `og:url`, and `og:site_name`, then, with an image, `og:image` and `twitter:card` (`summary_large_image`), plus `og:image:alt`, `og:image:width`, and `og:image:height` when the image carries them. `shareTitle` overrides `og:title`; pass `defaultImage` to use a site-wide share image when the page has no `image`. Relative image URLs are made absolute on the site's origin, while absolute URLs are kept as-is. Without a site origin or `baseUrl`, `seoHead` omits the share image. All head text and image text are cleaned of stega marks.
 
 The `defineTemplates`, `pageHead`, and `seoHead` signatures and options are in [Astro package](/docs/ref/js/astro#pages-and-templates).
 
@@ -278,7 +278,7 @@ A missing view is a type error. Because content can be newer than the deployed s
 
 A component view can also read its current page without receiving a prop from the template. In Astro, call `pageOf(Astro.locals)`, which `resolvePage` and `PageTemplate.astro` set. It returns the full resolved page (`entry`, `route`, `breadcrumbs`), or `null` outside a page.
 
-In preview, text fields on that page carry stega marks like any other value. `id`, `type`, and `locale` are safe to compare directly, while text needs `stegaClean`. Because these read from Astro locals, pass needed values as props to islands that hydrate in the browser.
+In preview, text fields on that page carry stega marks like any other value. `id`, `type`, and `locale` are safe to compare directly, while text needs [`stegaClean`](/docs/ref/js/client#stega). Because these read from Astro locals, pass needed values as props to islands that hydrate in the browser.
 
 The props of each component are listed in [Astro package](/docs/ref/js/astro#components).
 

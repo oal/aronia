@@ -39,14 +39,15 @@ Store your app's own tables in a separate SQLite file, never in Aronia's databas
 
 ## Create a project with it
 
-Add `--storage sqlite` to the template, with any `--frontend`:
+Add `--storage sqlite` with any `--frontend`:
 
 ```sh
-dotnet new aronia -n Example --storage sqlite
+aronia new Example --storage sqlite --yes
 cd Example
-dotnet tool restore
 dotnet aronia dev
 ```
+
+Without the CLI installed, [Create a project](/docs/tutorial/create-a-project) shows the `dnx` command.
 
 No database container starts. Content is stored in `Example.Cms/data/aronia.db` with uploads next to it (both ignored by Git), and the project's tests also run on SQLite.
 
@@ -99,7 +100,7 @@ volumes:
 
 Projects from the template keep the database in `data/` under the host's content root. Point `Data__Root` at the mounted folder instead (`/data` here). Stop the host before running any command that opens the database directly, such as `recovery-link` or the [schema check](/docs/how-to/check-before-deploy), or run the schema check on a copy. Run those commands with the same working directory and environment as the host so they open the same file.
 
-Give a site of a few thousand pages 384 MB of memory, and no less than 256 MB. The template's host already sets `ServerGarbageCollection` to `false` and `System.GC.ConserveMemory` to `9` in its project. A host built without them needs `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9`; a container's memory limit alone does not keep the server collector small.
+Give a site of a few thousand pages 384 MB of memory, and no less than 256 MB. The template's host already sets [`ServerGarbageCollection`](/docs/how-to/small-server) to `false` and `System.GC.ConserveMemory` to `9` in its project. A host built without them needs `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9`; a container's memory limit alone does not keep the server collector small.
 
 ## Back it up
 
@@ -140,7 +141,7 @@ For what the check reports and its exit codes, see [Check the schema before a de
 
 ## Upgrade it
 
-When a new version of Aronia changes the database schema, the host first copies the file to `aronia.db-before-upgrade-…` next to it, unless the database is empty or there is no room for the copy, in which case it upgrades without one. The first start after an upgrade that changes the stored sort keys rebuilds them before the host serves pages, so stop the old host first.
+When a new version of Aronia changes the database schema, the host first copies the file to `aronia.db-before-upgrade-…` next to it, unless the database is empty or there is no room for the copy, in which case it upgrades without one. The host also skips the copy if an earlier unfinished upgrade already left one behind. The first start after an upgrade that changes the stored sort keys rebuilds them before the host serves pages, so stop the old host first.
 
 To roll back, stop the host, put that copy back as in a restore, and start the old version. Anything published since the upgrade is lost. The copy is kept for at most 30 days, once `storage.backup` runs.
 

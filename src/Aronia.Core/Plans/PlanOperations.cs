@@ -328,6 +328,7 @@ internal static class PlanExecutor
             ctx.MarkdownKeys = key => IdOf(key);
             ctx.ParsedMarkdown = new Dictionary<string, Aronia.Content.MarkdownResult>(StringComparer.Ordinal);
             names.ParsedMarkdown = ctx.ParsedMarkdown;
+            names.PutOffKeyLinks();
             var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
             for (var index = 0; index < plan.Steps.Count; index++)
             {
@@ -341,6 +342,10 @@ internal static class PlanExecutor
                     // The step is named, so the plan can be fixed and applied again.
                     throw names.Annotate(ex, step, index);
                 }
+            }
+            if (names.PutOffProblem() is { } problem)
+            {
+                throw problem;
             }
             if (tracking is not null)
             {
@@ -1158,7 +1163,8 @@ internal static class PlanExecutor
             }
             try
             {
-                foreach (var referenced in Referenced(step, names, creates))
+                // With no step after the slice, the entries named are none to make first: what Markdown's key links name can wait for its step.
+                foreach (var referenced in Referenced(step, names, creates, offset + count == plan.Steps.Count ? i : null))
                 {
                     if (creates.TryGetValue(referenced, out var later) && later >= offset + count)
                     {
@@ -1233,9 +1239,10 @@ internal static class PlanExecutor
 
     /// <summary>
     /// The entries a step names: its target, parent and neighbours, the <c>$key</c> references in its fields, and the ids
-    /// in its fields of entries the plan creates (<paramref name="created"/>; an export refers by id).
+    /// in its fields of entries the plan creates (<paramref name="created"/>; an export refers by id). Given the step's index
+    /// in <paramref name="putOff"/>, those of Markdown's key links are left out while the names put them off (<see cref="PlanNames.PutOff"/>).
     /// </summary>
-    private static IEnumerable<Guid> Referenced(PlanStep step, PlanNames names, IReadOnlyDictionary<Guid, int> created)
+    private static IEnumerable<Guid> Referenced(PlanStep step, PlanNames names, IReadOnlyDictionary<Guid, int> created, int? putOff = null)
     {
         Guid idOf(string key) => names.IdOf(key);
         foreach (var target in new[] { step.Set, step.Move, step.Delete, step.Unpublish, step.After, step.Before, step.Parent })
@@ -1259,6 +1266,9 @@ internal static class PlanExecutor
             {
                 case JsonObject o when o.Count == 1 && o["$key"] is { } keyNode && TryString(keyNode, out var key):
                     yield return idOf(key);
+                    break;
+                case JsonObject o when putOff is { } index && o.Count == 1 && o["$markdown"] is JsonValue later &&
+                    later.GetValueKind() == System.Text.Json.JsonValueKind.String && names.PutOff(later, field, step, index):
                     break;
                 case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
                     foreach (var id in names.KeyLinks(text, field))
@@ -2027,17 +2037,21 @@ internal static class PlanExecutor
         {
             case JsonObject o when ReferenceRules.Key(o) is { } key:
                 return JsonValue.Create(idOf(key).ToString());
-            case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
-                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(path)}' must be a relative path inside the plan's folder.",
-                    "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
-            case JsonObject o when o.Count == 1 && o["$html"] is JsonValue escapingHtml && escapingHtml.TryGetValue<string>(out var htmlPath) && IsEscapingHtmlFileReference(htmlPath):
-                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(htmlPath)}' must be a relative path inside the plan's folder.",
-                    "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/page.html).");
-            case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
+            case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && (!IsFileReference(text) || Escapes(text)):
+                if (IsEscapingFileReference(text))
+                {
+                    throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(text)}' must be a relative path inside the plan's folder.",
+                        "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
+                }
                 // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown), its key
                 // links (aronia:$routes) with the plan's keys (OperationContext.MarkdownKeys); one it can't resolve is refused here.
                 _ = names.KeyLinks(text, field ?? "", linkKeys);
-                return o.DeepClone();
+                names.Met(markdown);
+                // The text itself: a copy of the input's value would be read from its JSON again.
+                return new JsonObject { ["$markdown"] = text };
+            case JsonObject o when o.Count == 1 && o["$html"] is JsonValue escapingHtml && escapingHtml.TryGetValue<string>(out var htmlPath) && IsEscapingHtmlFileReference(htmlPath):
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(htmlPath)}' must be a relative path inside the plan's folder.",
+                    "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/page.html).");
             case JsonObject o when o.Count == 1 && o["$html"] is JsonValue htmlText && htmlText.TryGetValue<string>(out var htmlSource) && !IsHtmlFileReference(htmlSource):
                 // HTML for a rich-text field: the field's normaliser converts it (Aronia.Content.Html); links stay external.
                 return o.DeepClone();
@@ -2125,6 +2139,61 @@ internal sealed partial class PlanNames
     /// (<see cref="OperationContext.ParsedMarkdown"/>). Null when nothing writes yet (a plan check).
     /// </summary>
     public Dictionary<string, Aronia.Content.MarkdownResult>? ParsedMarkdown { get; set; }
+
+    /// <summary>The Markdown whose key links wait for its step (null: none do), in the order of the steps.</summary>
+    private List<(JsonValue Markdown, string Field, PlanStep Step, int Index)>? _putOff;
+
+    /// <summary>The Markdown among them that its step has read.</summary>
+    private readonly HashSet<JsonValue> _met = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Applying a whole plan: Markdown is parsed once its step is reached, so its document isn't kept while the others are written.
+    /// What is refused stays what it is when every key link is read before the first step: a plan is one transaction, and a
+    /// problem gives way to the first one of these (<see cref="PutOffProblem"/>).
+    /// </summary>
+    public void PutOffKeyLinks() => _putOff = [];
+
+    /// <summary>Puts off one Markdown value's key links, when they may be.</summary>
+    public bool PutOff(JsonValue markdown, string field, PlanStep step, int index)
+    {
+        _putOff?.Add((markdown, field, step, index));
+        return _putOff is not null;
+    }
+
+    /// <summary>A step read this Markdown, and its key links with it.</summary>
+    public void Met(JsonValue markdown)
+    {
+        if (_putOff is not null)
+        {
+            _met.Add(markdown);
+        }
+    }
+
+    /// <summary>Reads the key links still put off: the problem of the first that can't be, as its step's.</summary>
+    public ProblemException? PutOffProblem()
+    {
+        if (_putOff is not { } waiting)
+        {
+            return null;
+        }
+        _putOff = null;
+        foreach (var (markdown, field, step, index) in waiting)
+        {
+            if (_met.Contains(markdown) || markdown.GetValue<string>() is var text && PlanExecutor.IsFileReference(text))
+            {
+                continue;
+            }
+            try
+            {
+                KeyLinks(text, field);
+            }
+            catch (ProblemException ex)
+            {
+                return Annotate(ex, step, index);
+            }
+        }
+        return null;
+    }
 
     [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex GuidPattern();
@@ -2250,9 +2319,13 @@ internal sealed partial class PlanNames
         return $"Step {index} ({step.Action}{(target is null ? "" : $" '{PlanPath.Shorten(target, PlanStep.MaxKey)}'")})";
     }
 
-    /// <summary>The problem with the step named, and every id of the plan's keys in it shown with its key.</summary>
+    /// <summary>The problem with the step named, and every id of the plan's keys in it shown with its key; the first key link put off that can't be read comes before it.</summary>
     public ProblemException Annotate(ProblemException ex, PlanStep step, int index)
     {
+        if (PutOffProblem() is { } first)
+        {
+            return first;
+        }
         var detail = DescribeIds(ex.Problem.Detail ?? "");
         return new ProblemException(ex.Problem with { Detail = $"{Describe(step, index)}: {detail}" });
     }

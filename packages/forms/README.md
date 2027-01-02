@@ -13,8 +13,9 @@ npm install @aronia-cms/forms
 - `readSubmission` and `parseSubmission`: a JSON body or an `application/x-www-form-urlencoded` one, within the
   contract's limits (256 KiB, field lengths, answer keys), giving the answers as lists of texts. A refusal throws a
   `FormBodyError` with status `400`, `413` or `415` and a message that never repeats a posted value.
-- `isSameOriginPost`: the same-origin rule (`Sec-Fetch-Site`, else `Origin` against the request's host or the first
-  `X-Forwarded-Host`, else a non-browser client).
+- `isSameOriginPost`: the same-origin rule (`Sec-Fetch-Site`, else `Origin` against the request's origin, scheme,
+  host and port included, or one of the configured `publicOrigins`, else a non-browser client). `X-Forwarded-Host`
+  is never trusted.
 - `sentCookieHeader`, `sentCookieValue`, `showsSentMessage`, `bypassesFormCache`, `withParameter`: the minute-long
   `aronia_form_sent` cookie holding only `<formId>:<instance>`, and the `aronia_form` query parameter.
 - `messagesFor`, `formatMessage`, `ENGLISH_MESSAGES`, `NORWEGIAN_MESSAGES`: the visitor's messages, English and

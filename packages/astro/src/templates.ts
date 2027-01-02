@@ -33,6 +33,8 @@ export interface Template<S extends SchemaShape, K extends S["pageTypes"], X = u
   head?: (entry: Selected<S, K, X>) => TemplateHead;
   /** What the page is about, for its structured data (docs/spec/07-frontend.md#structured-data). */
   jsonLd?: (entry: Selected<S, K, X>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
+  /** What the page's component views add to its structured data, after the template's nodes. */
+  componentJsonLd?: (entry: Selected<S, K, X>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
 }
 
 /** One template per page type: a page type without one is a type error, unless the registry has a `fallback`. */
@@ -72,6 +74,8 @@ export interface PageHead {
   image?: ShareImage | null;
   /** The template's `jsonLd` for this page, when it has one. */
   jsonLd?: JsonLdPieces;
+  /** The template's `componentJsonLd` for this page, when it has one: what its component views add after the template's nodes. */
+  componentJsonLd?: JsonLdPieces;
 }
 
 /**
@@ -96,5 +100,6 @@ export function pageHead<S extends SchemaShape, X = undefined>(
       ...(own.image !== undefined ? { image: own.image } : {}),
     }),
     ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(entry, context) } : {}),
+    ...(template.componentJsonLd ? { componentJsonLd: (context: JsonLdContext) => template.componentJsonLd!(entry, context) } : {}),
   };
 }
