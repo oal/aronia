@@ -4,7 +4,7 @@ The goal: an editor who never opens a terminal writes, illustrates, translates, 
 in the browser, and sees and approves the work agents did.
 
 The admin calls the Authoring API only, holds no rules, and can do nothing the CLI and MCP can't
-([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it applies (a required field, a child type, an
+([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it seems to apply (a required field, a child type, an
 approval, a lease) is the core's, and the admin shows what the core answered.
 
 ## Scope
@@ -42,7 +42,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
-Its foot, under every tab, has [Forms](#forms) (an [extension section](#extensions), from Aronia.Forms), any other extension section, [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
+Its foot, under every tab, has [extension sections](#extensions) in the order the host registers them, [Forms](#forms) among them, [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
 and the person's menu with [Settings](#settings) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.

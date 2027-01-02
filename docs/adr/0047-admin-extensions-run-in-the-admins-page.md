@@ -37,5 +37,5 @@ extension is a script the host serves and the admin loads into its own page, wit
   don't tie the admin's versions.
 - The content security policy stays `'self'`. An extension that needs another origin, such as a map's tiles, goes through an endpoint of the host until there is
   a setting for it, which the host's configuration and not the package will decide.
-- The API is experimental, and may break in any release, until one of Aronia's own packages has used it over several. `Aronia.Forms` is meant to be that package.
+- The API is experimental, and may break in any release, until one of Aronia's own packages has used it over several. `Aronia.Forms` is that package.
 - Changing React's major version in the admin is a new version of the API.

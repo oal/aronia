@@ -456,8 +456,8 @@ As built (M8-C): `Aronia.Admin` (`AddAdmin()`, which adds identity) serves the r
 resources, not static web assets: one call works in any host (no `wwwroot`, no static-files middleware ordering, no
 Razor SDK in the package), and the files ship inside the DLL (their size is in [13](13-admin.md#build-and-test)). The bundle is
 never committed: building or packing `Aronia.Admin` builds `packages/admin` with pnpm when its output is missing or older
-than its sources, and embeds `packages/admin/dist`. `Aronia.Razor` does the same with `packages/razor`, the preview pane's script
-(M19). Building Aronia from source therefore needs Node and pnpm; a project that uses the packages doesn't. `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
+than its sources, and embeds `packages/admin/dist`. `Aronia.Razor` does the same with `packages/razor`, the preview pane's script,
+and `Aronia.Forms` with `packages/forms-admin`, its section in the admin. Building Aronia from source therefore needs Node and pnpm; a project that uses the packages doesn't. `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
 pages (`/admin`, `/auth/*`, `/oauth/*`) and the paths problems and tools give (`approvalPath`, `stepUp`) assume the host
 at the root of its origin: a `PathBase` (the host mounted under a sub-path behind a proxy) isn't supported for them (the
 bundle's asset URLs, its router's base and its calls are root-relative). Serve the host on its own origin, or a

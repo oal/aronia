@@ -260,7 +260,7 @@ internal static class AdminExtensionLoader
             }
             if (!names.Add(name))
             {
-                failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension().");
+                failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension(), under a name that no package has taken (AddForms() registers 'forms').");
                 continue;
             }
             if (!TryReadSection(name, declaration.Sections, catalog, failures, out var section))
