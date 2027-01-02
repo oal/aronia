@@ -285,6 +285,14 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       } else if (message?.kind === "offer") {
         // Text double-clicked while browsing: a button is offered at most, and never by a script in the site alone.
         if (message.offer === null || activated(channel.element)) onOfferRef.current?.(message.offer);
+      } else if (message?.kind === "marks") {
+        channel.say(message);
+      } else if (message?.kind === "selection") {
+        // A button is offered at most, and only while the person is in the frame; writing starts after their key or press there.
+        if (message.selection === null && !message.write) channel.say(message);
+        else if (message.write ? activated(channel.element) : document.activeElement === channel.element) channel.say(message);
+      } else if (message?.kind === "chosen") {
+        if (activated(channel.element)) channel.say(message);
       } else if (message?.kind === "point") {
         if (!message.on && channel.pointing) {
           channel.pointEnded();

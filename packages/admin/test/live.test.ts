@@ -40,7 +40,12 @@ describe("what a hint makes out of date", () => {
     const stale = staleAfter([change("entry.draftSaved", { changeset: CS } as Partial<LiveHint>), change("entry.draftSaved")]);
     expect([stale.all, stale.changed]).toEqual([false, []]);
     expect(stale.now).toEqual([["events"], ["history", ENTRY], ["changeset", CS]]);
-    expect(stale.soon).toEqual([["entries"], ["content"]]);
+    expect(stale.soon).toEqual([["entries"], ["content"], ["comments"]]);
+  });
+
+  it("reads the comments when somebody writes one, and when what settles them is published", () => {
+    expect(staleAfter([change("comment.created"), change("comment.replied")])).toEqual({ all: false, changed: [], now: [["events"], ["comments"]], soon: [] });
+    expect(staleAfter([change("changeset.abandoned", { entry: null, changeset: CS } as Partial<LiveHint>)]).now).toEqual([["events"], ["comments"]]);
   });
 
   it("reads what a published change shows in as after a change here", () => {

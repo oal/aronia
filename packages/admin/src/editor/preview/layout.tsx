@@ -22,6 +22,8 @@ export interface TabItem<T extends string> {
   id: T;
   label: string;
   icon?: IconName;
+  /** Its icon alone is drawn, where the tabs have no room for every word. */
+  short?: boolean;
   /** A count beside the label (problems). */
   count?: string | null;
   /** A mark after the label, and the sentence it adds to the tab's name (something waits there). */
@@ -74,12 +76,14 @@ export function TabBar<T extends string>({
               aria-selected={isSelected}
               aria-controls={ids.panel}
               tabIndex={isSelected ? 0 : -1}
+              title={tab.short ? tab.label : undefined}
+              data-short={tab.short ? "" : undefined}
               data-testid={`${prefix}-tab-${tab.id}`}
               onClick={() => onSelect(tab.id, "press")}
               onKeyDown={(e) => move(e, index)}
             >
               {tab.icon ? <Icon name={tab.icon} /> : null}
-              <span>{tab.label}</span>
+              <span className={tab.short ? "visually-hidden" : undefined}>{tab.label}</span>
               {tab.count ? <span className="panel-count">{tab.count}</span> : null}
               {tab.mark ? (
                 <>

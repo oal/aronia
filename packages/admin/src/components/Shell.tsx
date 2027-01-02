@@ -2,6 +2,7 @@ import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useAccess, useSite, useWorkingIn } from "../app.js";
 import { refusedProvider } from "../api.js";
+import { CommentsProvider } from "../comments/CommentsProvider.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -127,37 +128,40 @@ export function Frame({ children }: { children: ReactNode }) {
     latestSelect.current(tab, true);
     requestAnimationFrame(() => (document.getElementById(target ?? "") ?? panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus());
   }, []);
+  const closePanel = useCallback(() => latestCover.current.setOpen(false), []);
   // On the page it was said on, until it is closed.
   const [lapsedAt, setLapsedAt] = useState<string | null>(null);
   const latestPath = useRef(pathname);
   latestPath.current = pathname;
   const lapsed = useCallback(() => setLapsedAt(latestPath.current), []);
   const shownTab = panel.open ? panel.tab : null;
-  const controls = useMemo(() => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText, lapsed }), [barSize, slots, shownTab, lend, show, picked, taken, findText, lapsed]);
+  const controls = useMemo(() => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, close: closePanel, picked, taken, take }, findText, lapsed }), [barSize, slots, shownTab, lend, show, closePanel, picked, taken, findText, lapsed]);
   return (
     <ShellContext.Provider value={controls}>
-      <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
-        <a className="skip-link" href="#main" inert={covers}>
-          {t("shell.skip")}
-        </a>
-        <div className="app-body">
-          <StagedContext.Provider value={staged}>
-            <StagedTitleContext.Provider value={stagedTitle}>
-              <FramePanel ref={panelRef} panel={panel} waiting={waiting} owner={owner} onClose={close} onPick={picked} find={find} slotRef={slotRef} taken={taken} />
-            </StagedTitleContext.Provider>
-          </StagedContext.Provider>
-          {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
-          <Stage mainRef={mainRef} inert={covers}>
-            {children}
-          </Stage>
+      <CommentsProvider staged={staged}>
+        <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
+          <a className="skip-link" href="#main" inert={covers}>
+            {t("shell.skip")}
+          </a>
+          <div className="app-body">
+            <StagedContext.Provider value={staged}>
+              <StagedTitleContext.Provider value={stagedTitle}>
+                <FramePanel ref={panelRef} panel={panel} waiting={waiting} owner={owner} onClose={close} onPick={picked} find={find} slotRef={slotRef} taken={taken} />
+              </StagedTitleContext.Provider>
+            </StagedContext.Provider>
+            {covers ? <div className="panel-scrim" aria-hidden="true" onClick={close} data-testid="panel-scrim" /> : null}
+            <Stage mainRef={mainRef} inert={covers}>
+              {children}
+            </Stage>
+          </div>
+          <Bar ref={barRef} crumbs={trail} plain={plain} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} waiting={waiting.count} onSize={setBarSize} slotRef={slotRef} />
+          <Toast message={lapsedAt === pathname ? { id: 1, text: t("stepUp.lapsed") } : null} onClose={() => setLapsedAt(null)} />
+          {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
+          <div className="visually-hidden" role="status" data-testid="assistant-waits">
+            {waitsWords}
+          </div>
         </div>
-        <Bar ref={barRef} crumbs={trail} plain={plain} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} waiting={waiting.count} onSize={setBarSize} slotRef={slotRef} />
-        <Toast message={lapsedAt === pathname ? { id: 1, text: t("stepUp.lapsed") } : null} onClose={() => setLapsedAt(null)} />
-        {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
-        <div className="visually-hidden" role="status" data-testid="assistant-waits">
-          {waitsWords}
-        </div>
-      </div>
+      </CommentsProvider>
     </ShellContext.Provider>
   );
 }
@@ -269,11 +273,13 @@ function useMainHeadingFocus(pathname: string | null, firstPath: { current: stri
     if (document.activeElement instanceof HTMLIFrameElement) return;
     // Nor from Find, opened again while the page was on its way.
     if (document.activeElement?.closest(".find-box")) return;
+    // Nor from a comment's thread, which goes on from one page to the next.
+    if (document.activeElement?.closest("[data-comment-thread]")) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const focus = () => {
       const main = mainRef.current;
-      if (!main) return;
+      if (!main || document.activeElement?.closest("[data-comment-thread]")) return;
       const heading = main.querySelector<HTMLElement>("h1");
       if (!heading && tries++ < 20) {
         timer = setTimeout(focus, 25);

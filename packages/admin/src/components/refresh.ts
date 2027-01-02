@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 // `["editor"]`, the read an entry's form opens from, is not here: the page hides the form while that is read again, and drops it
 // where the read fails. The open form reads its entry itself (`touchesForm`).
-const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
+const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"], ["comments"]];
 
 export async function refreshAfterChange(client: QueryClient, changeset: string | null): Promise<void> {
   await Promise.all([

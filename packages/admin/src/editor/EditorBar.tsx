@@ -1,10 +1,11 @@
 // What an entry puts in the bar (docs/spec/13-admin.md#the-bar): its modes as one joined control, who else is editing it and
-// its save state, the button for the drawer, the main action, and the rest in the "…" menu. Presentational: the editor
+// its save state, the buttons for the comments and the drawer, the main action, and the rest in the "…" menu. Presentational: the editor
 // gives each what to show and what it does.
 import { Link } from "@tanstack/react-router";
 import type { Ref } from "react";
 import { MenuItem, MenuSection, ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { BarMenu, type BarMenuItem, type BarMenuPage } from "../components/BarMenu.js";
+import { CommentsButton, CommentsMenuItem } from "../comments/CommentsButton.js";
 import { Icon, type IconName } from "../components/icons.js";
 import { initials } from "../components/PersonMenu.js";
 import { Button } from "../components/ui.js";
@@ -172,6 +173,7 @@ export function EntryActions({
   return (
     <>
       <span className="bar-tools">
+        {compact === null ? <CommentsButton /> : null}
         {compact === null ? (
           <button ref={drawer.ref} type="button" className="bar-button bar-drawer" aria-expanded={drawer.open} aria-controls="editor-drawer" title={drawer.label} onClick={drawer.onToggle} data-testid="editor-drawer-toggle">
             <Icon name="list" />
@@ -185,6 +187,7 @@ export function EntryActions({
             compact === null ? null : (
               <>
                 {compact.modes ? <ModeItems {...compact.modes} /> : null}
+                <CommentsMenuItem />
                 {opens.map((o) => (
                   <MenuItem key={o.id} id={o.id} className="menu-item" textValue={o.label} onAction={drawer.onToggle} data-testid={o.testId}>
                     <Icon name={o.icon} />

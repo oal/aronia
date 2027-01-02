@@ -48,10 +48,14 @@ export function staleAfter(hints: readonly LiveHint[]): Stale {
         if (hint.changeset !== null) add(now, "changeset", hint.changeset);
         add(soon, "entries");
         add(soon, "content");
+        // Whether the text a comment is about is still there.
+        add(soon, "comments");
       } else if (hint.type.startsWith("entry.") || hint.type.startsWith("changeset.")) {
         changed.add(hint.changeset);
         if (hint.entry !== null) add(now, "history", hint.entry);
-      }
+        // Publishing or abandoning a changeset settles the comments fixed in it, and a deleted entry takes its own along.
+        add(now, "comments");
+      } else if (hint.type.startsWith("comment.")) add(now, "comments");
     }
   }
   return { all, changed: [...changed], now: [...now.values()], soon: [...soon.values()] };
