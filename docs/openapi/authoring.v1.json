@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:f69ba25ecdcb7d4da2435a91d0e86f2d15a7dad09f5dd17c5a1ff78fbf2b2641"
+    "x-aronia-catalog-hash": "sha256:ae28c473f10e3c453f3a2e727e84f40da21e37807173aabbc9971a86384451d9"
   },
   "servers": [
     {
@@ -2505,6 +2505,829 @@
           "refused/serviceClient",
           "refused/agentNotAllowed",
           "refused/stepUpRequired"
+        ]
+      }
+    },
+    "/comments": {
+      "post": {
+        "operationId": "comments.create",
+        "summary": "Comment on an entry, a language of it, a field by its path (components by key), or words in that field (quote, with a little of the text on each side). It changes nothing in the entry, and takes only the right to read the entry and to write content somewhere.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsCreateInput"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "About words in a field",
+                  "value": {
+                    "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                    "locale": "en",
+                    "path": "sections[k:7Hq2].headline",
+                    "quote": "spring",
+                    "before": "Welcome to ",
+                    "after": " at the harbor",
+                    "body": "It is summer now."
+                  }
+                },
+                "example2": {
+                  "summary": "About the entry",
+                  "value": {
+                    "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                    "body": "Who is responsible for this page?"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsCreateResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/changeset",
+          "usage/badInput",
+          "usage/badRef",
+          "usage/badPath",
+          "conflict/tooManyComments",
+          "refused/missingPermission"
+        ]
+      },
+      "get": {
+        "operationId": "comments.list",
+        "summary": "Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "entry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            },
+            "explode": false
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 100
+            },
+            "explode": false
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "open",
+                "resolved",
+                "all",
+                null
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "fixedIn",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "changeset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 100
+            },
+            "explode": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "not_found/changeset",
+          "not_found/site",
+          "usage/badInput",
+          "usage/badRef",
+          "usage/badCursor"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "The open comments of a site",
+            "value": {
+              "site": "main"
+            }
+          },
+          {
+            "summary": "Every comment on an entry",
+            "value": {
+              "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "state": "all"
+            }
+          },
+          {
+            "summary": "What a changeset fixes, compared with its drafts",
+            "value": {
+              "fixedIn": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+            }
+          }
+        ]
+      }
+    },
+    "/comments/{comment}/delete": {
+      "post": {
+        "operationId": "comments.delete",
+        "summary": "Delete a comment with its replies, or one reply of it. Its writer may, and whoever holds users.manage. Nothing of the text is kept.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsDeleteBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Delete a comment and its replies",
+                  "value": {}
+                },
+                "example2": {
+                  "summary": "Delete one reply",
+                  "value": {
+                    "reply": "0195f3c1-3c4d-7e5f-8a6b-7c8d9e0f1a23"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsDeleteResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": true,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/comment",
+          "refused/missingPermission"
+        ]
+      }
+    },
+    "/comments/{comment}/fixed": {
+      "post": {
+        "operationId": "comments.markFixed",
+        "summary": "Mark an open comment as fixed in a changeset that takes edits, with an optional reply. Publishing the changeset resolves it, and abandoning the changeset takes the mark away. Another changeset replaces the one it had. The changeset's own content, approval and authors stay as they are.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsMarkFixedBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Fixed in a changeset",
+                  "value": {
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+                    "reply": "Changed to summer."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsMarkFixedResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/comment",
+          "not_found/changeset",
+          "usage/badInput",
+          "conflict/changesetNotOpen",
+          "conflict/commentResolved",
+          "conflict/tooManyComments",
+          "refused/missingPermission",
+          "refused/outsideChangeset"
+        ]
+      }
+    },
+    "/comments/{comment}/reopen": {
+      "post": {
+        "operationId": "comments.reopen",
+        "summary": "Open a resolved comment again, or take away the mark that an open one is fixed in a changeset: a person's decision.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsReopenBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Open a comment again",
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsReopenResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.read"
+        ],
+        "x-aronia-idempotent": true,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-reasons": [
+          "not_found/comment",
+          "conflict/tooManyComments",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
+        ]
+      }
+    },
+    "/comments/{comment}/replies": {
+      "post": {
+        "operationId": "comments.reply",
+        "summary": "Answer a comment, open or resolved. Its state stays as it is.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsReplyBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Answer a comment",
+                  "value": {
+                    "body": "The opening hours aren't known yet."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsReplyResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/comment",
+          "usage/badInput",
+          "conflict/tooManyComments",
+          "refused/missingPermission"
+        ]
+      }
+    },
+    "/comments/{comment}/resolve": {
+      "post": {
+        "operationId": "comments.resolve",
+        "summary": "Resolve a comment: a person's decision that nothing more is to be done. A mark of the changeset it was fixed in goes.",
+        "tags": [
+          "comments"
+        ],
+        "parameters": [
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentsResolveBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Resolve a comment",
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsResolveResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.read"
+        ],
+        "x-aronia-idempotent": true,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": true,
+        "x-aronia-reasons": [
+          "not_found/comment",
+          "refused/missingPermission",
+          "refused/agentNotAllowed"
         ]
       }
     },
@@ -27456,6 +28279,2670 @@
         ]
       },
       "ClientsRotateSecretBody": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "CommentsCreateInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "entry",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "CommentsCreateResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "site": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "site",
+              "title",
+              "address",
+              "changeset"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withheld": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "locale",
+              "path",
+              "quote",
+              "before",
+              "after"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "agent": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "mayDelete": {
+            "type": "boolean"
+          },
+          "textChanged": {
+            "type": "boolean"
+          },
+          "fixedIn": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owner": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "agent": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "changeset",
+              "title",
+              "state",
+              "owner",
+              "by",
+              "agent",
+              "at"
+            ]
+          },
+          "resolvedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "mayDelete": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "body",
+                "author",
+                "agent",
+                "createdAt",
+                "mayDelete"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entry",
+          "anchor",
+          "body",
+          "author",
+          "agent",
+          "createdAt",
+          "state",
+          "mayDelete"
+        ]
+      },
+      "CommentsDeleteInput": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "comment"
+        ],
+        "additionalProperties": false
+      },
+      "CommentsDeleteResult": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "comment",
+          "reply"
+        ]
+      },
+      "CommentsDeleteBody": {
+        "type": "object",
+        "properties": {
+          "reply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommentsListInput": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "open",
+              "resolved",
+              "all",
+              null
+            ]
+          },
+          "fixedIn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommentsListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "entry": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "changeset": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "site",
+                    "title",
+                    "address",
+                    "changeset"
+                  ]
+                },
+                "anchor": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "quote": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "after": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "path",
+                    "quote",
+                    "before",
+                    "after"
+                  ]
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "state": {
+                  "enum": [
+                    "open",
+                    "resolved"
+                  ]
+                },
+                "mayDelete": {
+                  "type": "boolean"
+                },
+                "textChanged": {
+                  "type": "boolean"
+                },
+                "fixedIn": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "changeset": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "owner": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "user",
+                            "service",
+                            "system"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "client": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id",
+                        "client",
+                        "name"
+                      ]
+                    },
+                    "by": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "user",
+                            "service",
+                            "system"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "client": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id",
+                        "client",
+                        "name"
+                      ]
+                    },
+                    "agent": {
+                      "type": "boolean"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "changeset",
+                    "title",
+                    "state",
+                    "owner",
+                    "by",
+                    "agent",
+                    "at"
+                  ]
+                },
+                "resolvedBy": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "resolvedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "replies": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "body": {
+                        "type": "string"
+                      },
+                      "author": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "user",
+                              "service",
+                              "system"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "client": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "client",
+                          "name"
+                        ]
+                      },
+                      "agent": {
+                        "type": "boolean"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "mayDelete": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "body",
+                      "author",
+                      "agent",
+                      "createdAt",
+                      "mayDelete"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "entry",
+                "anchor",
+                "body",
+                "author",
+                "agent",
+                "createdAt",
+                "state",
+                "mayDelete"
+              ]
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "next"
+        ]
+      },
+      "CommentsMarkFixedInput": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changeset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "comment",
+          "changeset"
+        ],
+        "additionalProperties": false
+      },
+      "CommentsMarkFixedResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "site": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "site",
+              "title",
+              "address",
+              "changeset"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withheld": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "locale",
+              "path",
+              "quote",
+              "before",
+              "after"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "agent": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "mayDelete": {
+            "type": "boolean"
+          },
+          "textChanged": {
+            "type": "boolean"
+          },
+          "fixedIn": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owner": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "agent": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "changeset",
+              "title",
+              "state",
+              "owner",
+              "by",
+              "agent",
+              "at"
+            ]
+          },
+          "resolvedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "mayDelete": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "body",
+                "author",
+                "agent",
+                "createdAt",
+                "mayDelete"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entry",
+          "anchor",
+          "body",
+          "author",
+          "agent",
+          "createdAt",
+          "state",
+          "mayDelete"
+        ]
+      },
+      "CommentsMarkFixedBody": {
+        "type": "object",
+        "properties": {
+          "changeset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "changeset"
+        ]
+      },
+      "CommentsReopenInput": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "comment"
+        ],
+        "additionalProperties": false
+      },
+      "CommentsReopenResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "site": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "site",
+              "title",
+              "address",
+              "changeset"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withheld": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "locale",
+              "path",
+              "quote",
+              "before",
+              "after"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "agent": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "mayDelete": {
+            "type": "boolean"
+          },
+          "textChanged": {
+            "type": "boolean"
+          },
+          "fixedIn": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owner": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "agent": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "changeset",
+              "title",
+              "state",
+              "owner",
+              "by",
+              "agent",
+              "at"
+            ]
+          },
+          "resolvedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "mayDelete": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "body",
+                "author",
+                "agent",
+                "createdAt",
+                "mayDelete"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entry",
+          "anchor",
+          "body",
+          "author",
+          "agent",
+          "createdAt",
+          "state",
+          "mayDelete"
+        ]
+      },
+      "CommentsReopenBody": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "CommentsReplyInput": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "comment",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "CommentsReplyResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "site": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "site",
+              "title",
+              "address",
+              "changeset"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withheld": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "locale",
+              "path",
+              "quote",
+              "before",
+              "after"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "agent": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "mayDelete": {
+            "type": "boolean"
+          },
+          "textChanged": {
+            "type": "boolean"
+          },
+          "fixedIn": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owner": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "agent": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "changeset",
+              "title",
+              "state",
+              "owner",
+              "by",
+              "agent",
+              "at"
+            ]
+          },
+          "resolvedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "mayDelete": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "body",
+                "author",
+                "agent",
+                "createdAt",
+                "mayDelete"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entry",
+          "anchor",
+          "body",
+          "author",
+          "agent",
+          "createdAt",
+          "state",
+          "mayDelete"
+        ]
+      },
+      "CommentsReplyBody": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "body"
+        ]
+      },
+      "CommentsResolveInput": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "comment"
+        ],
+        "additionalProperties": false
+      },
+      "CommentsResolveResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "site": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "site",
+              "title",
+              "address",
+              "changeset"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "quote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "withheld": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "locale",
+              "path",
+              "quote",
+              "before",
+              "after"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "agent": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "mayDelete": {
+            "type": "boolean"
+          },
+          "textChanged": {
+            "type": "boolean"
+          },
+          "fixedIn": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "changeset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owner": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "by": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client",
+                  "name"
+                ]
+              },
+              "agent": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "changeset",
+              "title",
+              "state",
+              "owner",
+              "by",
+              "agent",
+              "at"
+            ]
+          },
+          "resolvedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client",
+              "name"
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client",
+                    "name"
+                  ]
+                },
+                "agent": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "mayDelete": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "body",
+                "author",
+                "agent",
+                "createdAt",
+                "mayDelete"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entry",
+          "anchor",
+          "body",
+          "author",
+          "agent",
+          "createdAt",
+          "state",
+          "mayDelete"
+        ]
+      },
+      "CommentsResolveBody": {
         "type": "object",
         "properties": {},
         "additionalProperties": false
@@ -64881,6 +68368,8 @@
               "changesetNotPublished",
               "checkFailed",
               "client",
+              "comment",
+              "commentResolved",
               "component",
               "concurrentChange",
               "configuredInCode",
@@ -64995,6 +68484,7 @@
               "tokenRevoked",
               "tooComplex",
               "tooManyBytes",
+              "tooManyComments",
               "tooManyEmails",
               "tooManyRequests",
               "tooManyRuns",
@@ -65572,6 +69062,12 @@
           },
           {
             "code": "not_found",
+            "reason": "comment",
+            "description": "No comment (or reply of it) has the id, its entry is deleted, or the actor can't read the entry.",
+            "hint": "List an entry's comments with comments.list."
+          },
+          {
+            "code": "not_found",
             "reason": "delivery",
             "description": "There is no webhook delivery with the id (deliveries are kept 30 days).",
             "hint": "List a webhook's deliveries with webhooks.deliveries."
@@ -65767,6 +69263,18 @@
             "reason": "previewOutdated",
             "description": "The preview token reads a version overlay built for a model that is no longer applied.",
             "hint": "Make a new preview token with the same versions: it builds the overlay again for the applied model."
+          },
+          {
+            "code": "conflict",
+            "reason": "commentResolved",
+            "description": "The comment is resolved, so there is nothing left to mark as fixed.",
+            "hint": "A person opens it again with comments.reopen if it still holds."
+          },
+          {
+            "code": "conflict",
+            "reason": "tooManyComments",
+            "description": "The entry has as many open comments as one may have, or the comment as many replies.",
+            "hint": "Resolve or delete comments that are dealt with, or write a new comment instead of another reply."
           },
           {
             "code": "conflict",

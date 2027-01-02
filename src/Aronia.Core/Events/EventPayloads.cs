@@ -88,6 +88,20 @@ public sealed record EntryUnpublishedPayload(string Type, string? Site, IReadOnl
 /// <summary><c>entry.deleted</c> and <c>entry.restored</c>.</summary>
 public sealed record EntryLifecyclePayload(string Type, string? Site);
 
+/// <summary>
+/// <c>comment.created</c>, <c>comment.replied</c>, <c>comment.fixed</c>, <c>comment.resolved</c>, <c>comment.reopened</c> and <c>comment.deleted</c>:
+/// which comment, on the event's entry, and what of it. Never the text or the quote: deleting a comment deletes every copy of them, and a
+/// receiver reads them with <c>comments.list</c> as somebody who may.
+/// </summary>
+public sealed record CommentPayload(Guid Comment, string Type, string? Site, string? Locale, string? Path)
+{
+    /// <summary>The reply written or deleted; null when the event is about the comment itself.</summary>
+    public Guid? Reply { get; init; }
+
+    /// <summary>The changeset it was marked as fixed in, or whose publish resolved it.</summary>
+    public Guid? Changeset { get; init; }
+}
+
 /// <summary><c>schema.applied</c>.</summary>
 public sealed record SchemaAppliedPayload(int Revision, string? FromHash, string ToHash, IReadOnlyList<SchemaStep> Steps);
 

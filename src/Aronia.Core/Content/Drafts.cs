@@ -765,14 +765,21 @@ public static partial class Drafts
     /// <summary>Whether <paramref name="path"/> has a patch path's form (<c>heading</c>, <c>seo.title</c>, <c>sections[k:7Hq2].headline</c>).</summary>
     public static bool IsPath(string path)
     {
+        return TryParse(path, out _);
+    }
+
+    /// <summary>A path's segments, or false when it hasn't a patch path's form (<see cref="IsPath"/>).</summary>
+    internal static bool TryParse(string path, out IReadOnlyList<PathSegment> segments)
+    {
         ArgumentNullException.ThrowIfNull(path);
         try
         {
-            Parse(path);
+            segments = Parse(path);
             return true;
         }
         catch (ProblemException)
         {
+            segments = [];
             return false;
         }
     }
