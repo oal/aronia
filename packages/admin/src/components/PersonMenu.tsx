@@ -1,11 +1,12 @@
 // Who is signed in, at the panel's foot (docs/spec/13-admin.md#structure): the person's initials, which open a menu with
-// their name, Settings and Sign out. The name is the button's name too.
-import { useNavigate } from "@tanstack/react-router";
+// their name, Settings, Help and Sign out. The name is the button's name too.
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button as AriaButton, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { describeProblem } from "../api.js";
 import { useApp, useSessionInfo } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
+import { chapterFor, GUIDE } from "../model/guide.js";
 import { wellKnownName } from "../model/review.js";
 import { Icon } from "./icons.js";
 import { Notice } from "./ui.js";
@@ -56,7 +57,9 @@ export function SignOutProblem({ problem }: { problem: string | null }) {
 }
 
 export function PersonMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const chapter = chapterFor(useRouterState({ select: (s) => s.location.pathname }));
+  const english = lang === "en" ? null : <span className="menu-item-detail">{t("help.language")}</span>;
   const navigate = useNavigate();
   const { name, email } = usePersonName();
   const { signOut, problem } = useSignOut();
@@ -92,6 +95,28 @@ export function PersonMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
             </MenuSection>
             <Separator className="menu-separator" />
             <MenuSection className="menu-section">
+              <Header className="menu-heading">{t("help.title")}</Header>
+              {chapter ? (
+                <MenuItem id="chapter" className="menu-item" textValue={t(chapter.label)} href={chapter.href} target="_blank" rel="noreferrer">
+                  <Icon name="info" />
+                  <span className="menu-item-text">
+                    <span>{t(chapter.label)}</span>
+                    <span className="menu-item-detail">{t("help.here")}</span>
+                  </span>
+                  <NewTab />
+                </MenuItem>
+              ) : null}
+              <MenuItem id="guide" className="menu-item" textValue={t("help.guide")} href={GUIDE} target="_blank" rel="noreferrer">
+                <Icon name="file" />
+                <span className="menu-item-text">
+                  <span>{t("help.guide")}</span>
+                  {english}
+                </span>
+                <NewTab />
+              </MenuItem>
+            </MenuSection>
+            <Separator className="menu-separator" />
+            <MenuSection className="menu-section">
               <MenuItem id="signout" className="menu-item" textValue={t("shell.signOut")}>
                 <Icon name="signOut" />
                 {t("shell.signOut")}
@@ -101,6 +126,16 @@ export function PersonMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
         </Popover>
       </MenuTrigger>
       <SignOutProblem problem={problem} />
+    </>
+  );
+}
+
+function NewTab() {
+  const { t } = useI18n();
+  return (
+    <>
+      <Icon name="external" className="menu-item-end" />
+      <span className="visually-hidden"> ({t("diff.newTab")})</span>
     </>
   );
 }

@@ -231,6 +231,20 @@ describe("writing a comment", () => {
     expect(sent(host, "POST", /\/comments$/)[0]!.body).toEqual({ entry: ids.article, locale: "en", path: "body", quote: "the whole harbor", before: "day you see ", after: "; on a wet", body: "Which harbor?", changeset: ids.springIssue });
   });
 
+  it("keeps the editor's next tip until nothing is being written", async () => {
+    await onThePage();
+    const tip = () => screen.queryByTestId("editor-tip")?.getAttribute("data-tip-shown") ?? null;
+    await waitFor(() => expect(tip()).toBe("request"));
+    expect(keys(false)).toBe(false);
+    await screen.findByTestId("comment-composer");
+    expect(tip()).toBe("request");
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(tip()).toBeNull();
+    await press("comment-cancel");
+    await waitFor(() => expect(tip()).toBe("edit"));
+  });
+
   it("starts with the keys from the admin and from the page, on the page where nothing is selected", async () => {
     const { page, host } = await onThePage();
     page.selects(null, true);

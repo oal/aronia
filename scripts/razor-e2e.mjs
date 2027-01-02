@@ -18,7 +18,7 @@ import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 import { LAUNCH, checkSite } from './site-browser.mjs';
-import { gotoQuiet } from './quiet.mjs';
+import { gotoQuiet, withoutTips } from './quiet.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const SITE = env('E2E_SITE', 'http://localhost:5197');
@@ -39,7 +39,7 @@ const fail = (text) => {
 };
 const expect = (condition, text) => condition || fail(text);
 
-const browser = await chromium.launch(LAUNCH);
+const browser = withoutTips(await chromium.launch(LAUNCH));
 
 // ---------------------------------------------------------------- comparing the sites
 

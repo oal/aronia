@@ -56,7 +56,8 @@ describe("the shell", () => {
     const more = await screen.findByRole("navigation", { name: "More sections" });
     expect(within(more).getAllByRole("link").map((a) => a.textContent)).toEqual(["People"]);
     fireEvent.click(await screen.findByRole("button", { name: /Ola Nordmann/ }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Settings", "Sign out"]);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Settings", "Editor guide (opens in a new tab)", "Sign out"]);
+    expect(screen.getByRole("menuitem", { name: /^Editor guide/ }).getAttribute("href")).toBe("https://getaronia.com/docs/editor-guide");
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull());
     expect(screen.getByRole("tab", { name: "Today" }).getAttribute("aria-selected")).toBe("true");

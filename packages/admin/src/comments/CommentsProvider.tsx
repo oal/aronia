@@ -109,6 +109,11 @@ export function useComments(): CommentsApi | null {
   return value?.available ? value : null;
 }
 
+const CommentingContext = createContext(false);
+
+/** Whether a thread or a new comment lies over the page. Apart from the rest, so the editor isn't drawn again for what is typed there. */
+export const useCommenting = () => useContext(CommentingContext);
+
 /** A map with a key set, or without it; the same one where that is no change. */
 function changedMap<T>(map: ReadonlyMap<string, T>, key: string, value: T | undefined): ReadonlyMap<string, T> {
   if (map.get(key) === value) return map;
@@ -477,7 +482,7 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
   };
   return (
     <CommentsContext.Provider value={value}>
-      {children}
+      <CommentingContext.Provider value={chosen !== null || draft !== null}>{children}</CommentingContext.Provider>
       <Toast message={toast} onClose={() => setToast(null)} />
     </CommentsContext.Provider>
   );

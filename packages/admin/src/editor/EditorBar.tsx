@@ -37,7 +37,7 @@ export function ModeControl({ modes, mode, onChange }: { modes: readonly EditorM
       data-testid="editor-mode"
     >
       {modes.map((id) => (
-        <ToggleButton key={id} id={id} className="bar-segment" data-testid={`editor-mode-${id}`}>
+        <ToggleButton key={id} id={id} className="bar-segment" data-tip={id} data-testid={`editor-mode-${id}`}>
           {/* The tooltip is the content's own: the button takes no title. */}
           <span className="bar-segment-body" title={t(MODES[id].hint)}>
             <Icon name={MODES[id].icon} />
@@ -59,7 +59,7 @@ export function ModeToggle({ modes, mode, onChange }: { modes: readonly EditorMo
   const rest = modes.includes("browse") ? "browse" : "edit";
   const shown = mode !== rest ? mode : (modes.find((m) => m !== rest) ?? mode);
   return (
-    <ToggleButton className="bar-mode" isSelected={mode !== rest} onChange={(on) => onChange(on ? shown : rest)} data-testid={`editor-mode-${shown}`}>
+    <ToggleButton className="bar-mode" isSelected={mode !== rest} onChange={(on) => onChange(on ? shown : rest)} data-tip={shown} data-testid={`editor-mode-${shown}`}>
       {t(MODES[shown].label)}
     </ToggleButton>
   );
@@ -224,7 +224,7 @@ export function EntryActions({
           {t("bar.fix", { count: main.count })}
         </Button>
       ) : (
-        <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={busy || (main.disabled ?? false)} data-testid="editor-publish">
+        <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={busy || (main.disabled ?? false)} data-tip="publish" data-testid="editor-publish">
           <span className="bar-long">{main.label}</span>
           {/* A long one takes a second row earlier (../components/Bar.tsx). */}
           <span className="bar-short" aria-hidden="true" data-bar-row={rowsBelow(main.short)}>
