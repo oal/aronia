@@ -106,7 +106,16 @@
 
   // ---- The preview protocol, to the pane ----
   if (framed) {
-    window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path, features: ["compare", "browse"] }, adminOrigin);
+    var ready = function (features) {
+      window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path, features: features }, adminOrigin);
+    };
+    // Comments are the overlay's own code (demo/preview-comments.ts, built beside this page), which says when it is there.
+    var comments = document.querySelector("script[data-comments]");
+    if (!comments) ready(["compare", "browse"]);
+    else {
+      document.addEventListener("aronia-demo:comments", function () { ready(["compare", "browse", "comments"]); });
+      comments.addEventListener("error", function () { ready(["compare", "browse"]); });
+    }
     // Browse: the page is as a visitor has it, and a click opens no field.
     var browsing = false;
     document.addEventListener("click", function (event) {

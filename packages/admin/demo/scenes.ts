@@ -84,6 +84,7 @@ export const scenes = {
   presence: { world: "journal", path: `${editorPath}&field=summary`, others: true },
   write: { world: "journal", path: `${editorPath}&mode=edit` },
   compare: { world: "journal", path: comparePath },
+  comments: { world: "journal", path: `${editorPath}&mode=browse` },
   preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/journal/spring-hours&locale=en" },
   assistant: { world: "assistant", path: "/" },
   changesets: library("/changesets"),

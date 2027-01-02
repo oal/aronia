@@ -25,5 +25,10 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     sourcemap: false,
     target: "es2022",
+    rollupOptions: {
+      input: { index: here("index.html"), "preview/comments": here("preview-comments.ts") },
+      // The preview page names it, and isn't built: public/ is copied as it is.
+      output: { entryFileNames: (chunk) => (chunk.name === "preview/comments" ? "preview/comments.js" : "static/[name]-[hash].js") },
+    },
   },
 });

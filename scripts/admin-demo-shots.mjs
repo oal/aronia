@@ -56,6 +56,12 @@ const shots = {
     alt: "The article “A weekend in Bergen” in write mode: its heading, summary and text as one document, its slug and author as chips under the heading, and Edit chosen in the bar.",
     pins: { title: '[data-testid="write-document"] .form-field-title', chips: '[data-testid="write-chips"]', modes: '[data-testid="editor-mode"]', details: '[data-testid="editor-drawer-toggle"]' },
   },
+  comments: {
+    scene: "comments",
+    alt: "The Comments tab beside the article “A weekend in Bergen”: the site's open comments by page, ticked for an agent to fix, and the commented words marked on the page with who wrote each comment.",
+    click: '[data-testid="comments-button"]',
+    pins: { tab: '[data-testid="panel-tab-comments"]', scope: ".comments-scope", ticks: '[data-comment$="-000000000001"] .checkbox-box', fix: '[data-testid="comments-copy"]', bar: '[data-testid="comments-button"]' },
+  },
   compare: {
     scene: "compare",
     alt: "A request compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
