@@ -100,7 +100,7 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
   const all = useMemo(() => {
     if (!comments || !browsing) return null;
     // The open one is marked whatever became of it: its thread stands at the words.
-    const shown = onceEach(open === null ? [] : [open], comments.marks ? comments.markable : []);
+    const shown = onceEach(open === null || !comments.shows(open) ? [] : [open], comments.marks ? comments.markable : []);
     return {
       marks: [
         ...(comments.draft ? [draftMark(comments.draft)] : []),
@@ -117,7 +117,7 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
       messages: { comment: t("comments.write"), list: t("comments.tab") },
     };
     // The language's words come with `lang`.
-  }, [comments?.markable, comments?.marks, comments?.draft, comments?.mayWrite, open, gone, chosen, browsing, scale, lang]);
+  }, [comments?.markable, comments?.shows, comments?.marks, comments?.draft, comments?.mayWrite, open, gone, chosen, browsing, scale, lang]);
   useEffect(() => channel.comments(all), [channel, all]);
   useEffect(() => () => channel.comments(null), [channel]);
 

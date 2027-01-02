@@ -6,9 +6,15 @@ import { useEffect, useRef } from "react";
 
 // `["editor"]`, the read an entry's form opens from, is not here: the page hides the form while that is read again, and drops it
 // where the read fails. The open form reads its entry itself (`touchesForm`).
-const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"], ["comments"]];
+const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
 
 export async function refreshAfterChange(client: QueryClient, changeset: string | null): Promise<void> {
+  // (Of another's change the comments hear for themselves: `comments/live.ts`.)
+  await Promise.all([refreshContent(client, changeset), client.invalidateQueries({ queryKey: ["comments"] })]);
+}
+
+/** As `refreshAfterChange`, for a change the live stream told of. */
+export async function refreshContent(client: QueryClient, changeset: string | null): Promise<void> {
   await Promise.all([
     ...SHOWN_EVERYWHERE.map((queryKey) => client.invalidateQueries({ queryKey })),
     ...(changeset ? [client.invalidateQueries({ queryKey: ["changeset", changeset] })] : []),

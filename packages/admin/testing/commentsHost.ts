@@ -75,20 +75,19 @@ export function commentsHost(seed: readonly FakeComment[], { me, entryOf, change
     if (!url.pathname.startsWith(`${BASE}/comments`)) return undefined;
     const [id, action] = url.pathname.slice(`${BASE}/comments`.length).split("/").filter(Boolean);
     const body = (call.body ?? {}) as { [key: string]: Json };
-    const q = url.searchParams;
     const now = new Date().toISOString();
-    if (id === undefined && call.method === "GET") {
-      const state = q.get("state") ?? "open";
-      const ids = q.getAll("ids").flatMap((part) => part.split(","));
-      const entry = q.get("entry");
-      const site = q.get("site");
-      const all = comments.filter((c) => (state === "all" || c.state === state) && (ids.length === 0 || ids.includes(c.id)) && (entry === null || c.entry.id === entry) && (site === null || c.entry.site === null || c.entry.site === site));
+    if (id === "list" && action === undefined && call.method === "POST") {
+      const text = (key: string) => (typeof body[key] === "string" ? body[key] : null);
+      const list = (key: string) => (Array.isArray(body[key]) ? body[key] : null);
+      const state = text("state") ?? "open";
+      const [ids, entries, site] = [list("ids"), list("entries"), text("site")];
+      const all = comments.filter((c) => (state === "all" || c.state === state) && (ids === null || ids.includes(c.id)) && (entries === null || entries.includes(c.entry.id)) && (site === null || c.entry.site === null || c.entry.site === site));
       // An entry's together, as the host gives them.
       const order = [...new Set(all.map((c) => c.entry.id))];
       all.sort((a, b) => order.indexOf(a.entry.id) - order.indexOf(b.entry.id));
-      const from = Number(q.get("cursor") ?? 0);
-      const to = from + (Math.min(pageSize ?? Infinity, Number(q.get("limit") ?? 50)));
-      return { status: 200, body: { items: all.slice(from, to).map((c) => view(c, q.get("changeset"))), total: all.length, next: to < all.length ? String(to) : null } };
+      const from = Number(text("cursor") ?? 0);
+      const to = from + (Math.min(pageSize ?? Infinity, Number(body["limit"] ?? 50)));
+      return { status: 200, body: { items: all.slice(from, to).map((c) => view(c, text("changeset"))), total: all.length, next: to < all.length ? String(to) : null } };
     }
     if (id === undefined) {
       const of = String(body["entry"]);

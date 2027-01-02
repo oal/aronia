@@ -8,7 +8,8 @@ import { ids } from "../demo/content.js";
 import { demoHost } from "../demo/host.js";
 import { assistantConfig } from "../testing/assistantFixtures.js";
 import { commentOf, commentsHost, readComments, type FakeComment } from "../testing/commentsHost.js";
-import { problem, type Call, type Handler, type RenderOptions } from "../testing/fakeHost.js";
+import { COLLECT_MS, LISTS_MS } from "../src/live/LiveProvider.js";
+import { problem, type Call, type Handler, type RenderOptions, type TurnStep } from "../testing/fakeHost.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type FakeHost, type Json } from "./harness.js";
 
 const PAGE = `/admin/entries/${ids.article}?locale=en&changeset=${ids.springIssue}&mode=browse`;
@@ -19,7 +20,7 @@ const idOf = (n: number) => `0195f3c0-0000-7000-8000-${n.toString(16).padStart(1
 const [SUMMARY, SHIPS, CAFE, PACK, GUIDES] = [1, 2, 3, 4, 5].map(idOf) as [string, string, string, string, string];
 
 /** The demonstration's host as a person who may read comments and not write, or with the assistant. */
-function hostWith({ readOnly = false, assistant = false, answer }: { readOnly?: boolean; assistant?: boolean; answer?: Handler } = {}) {
+function hostWith({ readOnly = false, assistant = false, operations: more = [], answer }: { readOnly?: boolean; assistant?: boolean; operations?: string[]; answer?: Handler } = {}) {
   const demo = demoHost().handler;
   return fakeHost(async (call) => {
     const path = new URL(call.path, "https://cms.example.com").pathname;
@@ -31,7 +32,7 @@ function hostWith({ readOnly = false, assistant = false, answer }: { readOnly?: 
     if (!path.endsWith("/v1/access") || !given || !("body" in given)) return given;
     const access = given.body as { operations: string[]; permissions: string[] };
     const operations = readOnly ? [...access.operations.filter((o) => !o.startsWith("comments.") && o !== "entries.update"), ...readComments] : access.operations;
-    return { ...given, body: { ...access, operations, permissions: [...access.permissions, ...(assistant ? ["assistant.use"] : [])] } as unknown as Json };
+    return { ...given, body: { ...access, operations: [...operations, ...more], permissions: [...access.permissions, ...(assistant ? ["assistant.use"] : [])] } as unknown as Json };
   });
 }
 
@@ -64,8 +65,11 @@ class Page {
 
   /** The last set of comments the page was given. */
   told() {
-    const sets = this.site.postMessage.mock.calls.map(([m]) => m as { type: string; marks: { id: string; tone: string; label?: string; name?: string; quote?: string }[]; chosen: string | null; select: boolean }).filter((m) => m.type === "aronia:comments");
-    return sets.at(-1);
+    return this.sets().at(-1);
+  }
+
+  sets() {
+    return this.site.postMessage.mock.calls.map(([m]) => m as { type: string; marks: { id: string; tone: string; label?: string; name?: string; quote?: string }[]; chosen: string | null; select: boolean }).filter((m) => m.type === "aronia:comments");
   }
 
   marks(chosen: string | null = null, entries: string[] = [ids.article], found = [SUMMARY, SHIPS, CAFE, PACK]) {
@@ -126,6 +130,9 @@ async function shared(seed: FakeComment[], answer?: Handler) {
 }
 
 const sent = (host: FakeHost, method: string, path: RegExp) => host.calls.filter((c) => c.method === method && path.test(new URL(c.path, "https://cms.example.com").pathname));
+/** Whether a call reads comments, and what it asks for. */
+const listing = (call: Call) => call.path.endsWith("/comments/list");
+const asks = (call: Call) => (listing(call) ? (call.body as { [key: string]: Json }) : {});
 const press = (testId: string) => act(async () => void fireEvent.click(screen.getByTestId(testId)));
 const type = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
 const thread = () => screen.queryByTestId("comment-thread")?.dataset["comment"];
@@ -415,7 +422,7 @@ describe("a comment somebody else changes", () => {
 
   it("stays as it was while it can't be read, with a way to read it again", async () => {
     let down = false;
-    const { elsewhere, box } = await begin((call) => (down && /[?&]ids=/.test(call.path) ? problem(503, "unavailable", "busy", "The host is busy.", "Try again.") : undefined));
+    const { elsewhere, box } = await begin((call) => (down && asks(call)["ids"] !== undefined ? problem(503, "unavailable", "busy", "The host is busy.", "Try again.") : undefined));
     type("comment-reply", "On it, but");
     down = true;
     await elsewhere(idOf(1), "resolve");
@@ -491,12 +498,124 @@ describe("more comments than one read has", () => {
 
   it("says so when the rest can't be read, and stays where it is", async () => {
     const seed = many(142, () => article);
-    await shared(seed, (call) => (/[?&]cursor=/.test(call.path) && !/[?&]entry=/.test(call.path) ? problem(503, "unavailable", "busy", "The host is busy.", "Try again.") : undefined));
+    await shared(seed, (call) => (asks(call)["cursor"] !== undefined && asks(call)["entries"] === undefined ? problem(503, "unavailable", "busy", "The host is busy.", "Try again.") : undefined));
     await press("comments-button");
     await act(async () => void fireEvent.click(within(rows()[99]!).getByRole("button")));
     await press("comment-next");
     expect(await screen.findByText("The other comments couldn't be read. Try again.")).toBeTruthy();
     expect(thread()).toBe(seed[99]!.id);
+  });
+});
+
+describe("what is read again", () => {
+  const LAYER = ids.springIssue;
+  const others = Array.from({ length: 199 }, (_, i) => `0195f3c0-0000-7000-9000-${i.toString(16).padStart(12, "0")}`);
+  const entriesOf = (count: number) => [ids.article, ...others.slice(0, count - 1)];
+  const hint = (type: string, entry: string | null = ids.article, changeset: string | null = LAYER) => ({ event: "change", data: { id: 5, type, entry, locale: "en", changeset, fields: [], actor: null, at: "2026-12-01T10:00:00Z" } });
+
+  /** The article on a site with more open comments than a page of the list has, and a live stream that says what `tell` gives it. */
+  async function live(count: number) {
+    const comments = commentsHost([...many(150, (i) => ({ ...article, id: entriesOf(count)[i % count]! })), ...many(1, () => author).map((c) => ({ ...c, id: idOf(0x3000) }))], { me: nora });
+    const steps: TurnStep[] = [{ event: "ready", id: "1", data: { changed: false } }];
+    let wake: () => void = () => undefined;
+    const wait = () => steps.push({ wait: new Promise<void>((resolve) => (wake = resolve)) });
+    wait();
+    const host = hostWith({
+      answer: async (call) => {
+        if (call.path.endsWith("/v1/live")) return { status: 200, events: steps };
+        return comments.handler(call);
+      },
+      operations: ["live.stream"],
+    });
+    await open(host);
+    const page = await Page.open();
+    await waitFor(() => expect(page.told()?.marks.length).toBeGreaterThan(0));
+    page.marks(null, entriesOf(count), []);
+    const reads = () => host.calls.filter(listing);
+    if (count > 1) await waitFor(() => expect(reads().some((c) => (asks(c)["entries"] as string[] | undefined)?.length === count)).toBe(true));
+    await settled(() => reads().length);
+    return {
+      reads,
+      tell: async (...hints: ReturnType<typeof hint>[]) => {
+        const go = wake;
+        steps.push(...(hints as TurnStep[]));
+        wait();
+        await act(async () => {
+          go();
+          await vi.advanceTimersByTimeAsync(COLLECT_MS + 20);
+        });
+      },
+    };
+  }
+
+  /** Until a count has stood still for a while. */
+  async function settled(count: () => number) {
+    for (let before = -1; before !== count(); ) {
+      before = count();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    }
+  }
+
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true }));
+  afterEach(() => void vi.useRealTimers());
+
+  it.each([2, 41, 200])("takes as few calls for %i entries as for one", async (count) => {
+    const { reads, tell } = await live(count);
+    const after = async (...hints: ReturnType<typeof hint>[]) => {
+      const before = reads().length;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(LISTS_MS)));
+      await tell(...hints);
+      await settled(() => reads().length);
+      return reads().slice(before);
+    };
+    // Somebody saves: only the page's, a hundred at a time. Two pages for its 150 comments, however many entries have them.
+    const save = await after(hint("entry.draftSaved"));
+    expect(save.map((c) => (asks(c)["entries"] as string[]).length)).toEqual([count, count]);
+    // Somebody comments: the site's first page too.
+    expect((await after(hint("comment.created"))).length).toBe(3);
+    // What can't have changed a comment here reads nothing.
+    expect(await after(hint("entry.draftSaved", ids.ingrid), hint("entry.published", ids.ingrid), hint("entry.draftSaved", ids.article, null), hint("changeset.approved", null))).toEqual([]);
+  });
+
+  it("is read at most every few seconds while somebody types for a minute", async () => {
+    const { reads, tell } = await live(200);
+    const before = reads().length;
+    for (let second = 0; second < 60; second++) {
+      await tell(hint("entry.draftSaved"), hint("comment.replied"));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1000 - COLLECT_MS - 20)));
+    }
+    // 13 times at most, 3 calls each: far from the 1,200 a minute a person has.
+    expect(reads().length - before).toBeGreaterThan(20);
+    expect(reads().length - before).toBeLessThanOrEqual(39);
+  });
+
+  it("tells the page only of its own entry's comments until it says what else it shows", async () => {
+    const seed = [commentOf(7, article, "Here.", nora, new Date().toISOString()), commentOf(8, author, "New portrait.", nora, new Date().toISOString(), { anchor: { path: "name", quote: "A secret draft" } })];
+    const { page } = await shared(seed);
+    await press("comments-button");
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(page.told()!.marks.map((m) => m.id)).toEqual([idOf(7)]);
+    page.marks(null, [ids.article, ids.ingrid], [idOf(7)]);
+    await waitFor(() => expect(page.told()!.marks.map((m) => m.id)).toEqual([idOf(7), idOf(8)]));
+    page.marks(null, [ids.article], [idOf(7)]);
+    await waitFor(() => expect(page.told()!.marks.map((m) => m.id)).toEqual([idOf(7)]));
+    const before = page.sets().length;
+    // Opened from the list, its thread goes to its own entry: while the article is the open one, its page isn't told of it.
+    await act(async () => void fireEvent.click(within(rows()[1]!).getByRole("button")));
+    await waitFor(() => expect(thread()).toBe(idOf(8)));
+    expect(page.sets()[before]!.marks.map((m) => m.id)).toEqual([idOf(7)]);
+  });
+
+  it("counts every open comment on the tab, before and after the last page is read", async () => {
+    const fixedIn = { changeset: null, title: null, state: null, owner: null, by: nora, agent: false, at: new Date().toISOString() };
+    const comments = commentsHost(many(5, () => article).map((c, i) => ({ ...c, fixedIn: i < 2 ? fixedIn : null })), { me: nora, pageSize: 3 });
+    await open(hostWith({ answer: comments.handler }));
+    await press("comments-button");
+    const counted = () => screen.getByTestId("panel-tab-comments").textContent;
+    await waitFor(() => expect(counted()).toContain("5"));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Show more comments" })));
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(counted()).toContain("5");
   });
 });
 
@@ -712,7 +831,7 @@ describe("the Comments tab", () => {
 
   it("says so when the host refuses the list, and reads it again", async () => {
     let down = true;
-    await open(hostWith({ answer: (call) => (down && /\/comments\?/.test(call.path) ? problem(503, "unavailable", "busy", "The host is busy.", "Try again.") : undefined) }));
+    await open(hostWith({ answer: (call) => (down && listing(call) ? problem(503, "unavailable", "busy", "The host is busy.", "Try again.") : undefined) }));
     await press("comments-button");
     expect(await screen.findByText(/The host is busy/)).toBeTruthy();
     down = false;

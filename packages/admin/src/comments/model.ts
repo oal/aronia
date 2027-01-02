@@ -9,6 +9,9 @@ export type Reply = NonNullable<Comment["replies"]>[number];
 /** The most comments a page of `comments.list` has. */
 export const PAGE = 100;
 
+/** The most entries `comments.list` takes, and a page names. */
+export const ENTRIES = 200;
+
 /** An agent answered last, without fixing it: somebody has to say something, or do it. */
 export function waitsForPerson(comment: Comment): Reply | null {
   const last = comment.replies?.at(-1);

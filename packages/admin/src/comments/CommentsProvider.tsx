@@ -1,9 +1,8 @@
 // What the frame's Comments tab, the bar's button and the thread over the page share (docs/spec/15-comments.md#in-the-admin): the
 // comments of the chosen site and of the page on the stage, which are ticked, the thread that is open and the list previous and
 // next go through, and the comment being written. It stands above the page, so a thread stays open from one entry to the next.
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
 import { ShellContext, type Staged } from "../components/frame.js";
@@ -11,7 +10,9 @@ import { Toast, type ToastMessage } from "../components/Toast.js";
 import type { CommentSelection } from "../editor/preview/link.js";
 import { entryInPath, type EditorMode } from "../editor/search.js";
 import { useI18n } from "../i18n/i18n.js";
-import { anchorOf, draftKey, mayBeFixed, onceEach, onPage, PAGE, readMarks, siteOrder, startsTicked, writeMarks, type Comment, type Draft } from "./model.js";
+import { anchorOf, draftKey, ENTRIES, mayBeFixed, onceEach, onPage, PAGE, readMarks, siteOrder, startsTicked, writeMarks, type Comment, type Draft } from "./model.js";
+import { useLiveComments } from "./live.js";
+import { readPage } from "./read.js";
 import { keepTyped, readTyped } from "./typed.js";
 
 export type Scope = "site" | "page";
@@ -28,12 +29,14 @@ export interface CommentsApi {
   available: boolean;
   mayWrite: boolean;
   mayResolve: boolean;
-  /** The site's open comments, as far as they are read. */
+  /** The site's open comments, as far as they are read, and how many there are in all, those fixed in a changeset included. */
   site: { comments: readonly Comment[]; total: number | null; isPending: boolean; error: unknown; more: (() => void) | null; isLoadingMore: boolean };
   /** The page's, in its order; empty without an entry on the stage. */
   page: readonly Comment[];
-  /** Every open comment the page can mark: on the entries it shows, as far as it has said which. */
+  /** Every open comment the page can mark: on its own entry, and on the others it has said it shows. */
   markable: readonly Comment[];
+  /** Whether the page shows anything of the comment's entry. What is on any other is none of the page's to know. */
+  shows: (comment: Comment) => boolean;
   pageError: unknown;
   pagePending: boolean;
   staged: Staged | null;
@@ -116,7 +119,7 @@ function changedMap<T>(map: ReadonlyMap<string, T>, key: string, value: T | unde
 }
 
 const NONE: readonly Comment[] = [];
-const together = (reads: UseQueryResult<Comment[]>[]): readonly Comment[] => reads.flatMap((read) => read.data ?? []);
+const NO_ENTRIES: readonly string[] = [];
 const sameFound = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
 export function CommentsProvider({ staged, children }: { staged: Staged | null; children: ReactNode }) {
@@ -144,42 +147,35 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     retry: false,
   });
   const entry = staged?.id ?? null;
-  // All of an entry's: the page marks each, and an entry has at most 200 open ones.
-  const ofEntry = (id: string | null) => ({
-    queryKey: ["comments", "entry", id, changeset],
-    enabled: available && id !== null,
-    queryFn: async () => {
-      const items: Comment[] = [];
-      let cursor: string | null = null;
-      do {
-        const page: AuthoringResult<"comments.list"> = await api.call("comments.list", { entry: id!, limit: PAGE, ...layer, ...(cursor ? { cursor } : {}) });
-        items.push(...page.items);
-        cursor = page.next;
-      } while (cursor !== null);
-      return items;
-    },
-    retry: false,
-  });
-  const entryQuery = useQuery(ofEntry(entry));
-
   const [found, setFoundState] = useState<readonly string[]>([]);
   const [entries, setEntries] = useState<readonly string[]>([]);
   const setFound = useCallback((next: readonly string[], on: readonly string[]) => {
     setFoundState((now) => (sameFound(now, next) ? now : next));
     setEntries((now) => (sameFound(now, on) ? now : on));
   }, []);
+  // The page's own entry first, and the others it names, at most as many as one call takes.
+  const shown = useMemo(() => (entry === null ? NO_ENTRIES : [entry, ...entries.filter((id) => id !== entry)].slice(0, ENTRIES)), [entry, entries]);
+  const pageKey = ["comments", "page", changeset, entry] as const;
+  const pageQuery = useQuery({
+    queryKey: [...pageKey, ...shown.slice(1).sort()],
+    enabled: available && entry !== null,
+    queryFn: () => readPage((input) => api.call("comments.list", { ...input, ...layer }), shown),
+    // What is read already stays while the page names more entries.
+    placeholderData: (before, query) => (query !== undefined && pageKey.every((part, i) => query.queryKey[i] === part) ? before : undefined),
+    retry: false,
+  });
   const siteRead = useMemo(() => siteQuery.data?.pages.flatMap((page) => page.items) ?? NONE, [siteQuery.data]);
-  const siteComments = useMemo(() => siteOrder(siteRead, entry, found), [siteRead, entry, found]);
-  // What the page shows of other entries (an author, a teaser) is read by entry where the site's list isn't all here.
-  const allHere = siteQuery.data !== undefined && !siteQuery.hasNextPage && (site === null || staged === null || staged.site === null || staged.site === site);
-  const others = useQueries({ queries: allHere || siteQuery.isPending ? [] : entries.filter((id) => id !== entry).map(ofEntry), combine: together });
+  // As the page's read has them, which is read again more often: it says whether the words are still there.
+  const read = useMemo(() => onceEach(siteRead, pageQuery.data ?? NONE), [siteRead, pageQuery.data]);
+  const siteComments = useMemo(() => {
+    const now = new Map(read.map((c) => [c.id, c]));
+    return siteOrder(siteRead.map((c) => now.get(c.id) ?? c), entry, found);
+  }, [siteRead, read, entry, found]);
   const locale = staged?.locale ?? null;
-  const pageComments = useMemo(() => (entry === null ? NONE : onPage(entryQuery.data ?? NONE, onceEach(siteRead, others), entry, locale, found)), [entry, entryQuery.data, siteRead, others, locale, found]);
-  const markable = useMemo(() => {
-    const all = onceEach(entryQuery.data ?? NONE, others, siteRead);
-    const shown = new Set(entries);
-    return entries.length === 0 ? all : all.filter((c) => c.entry.id === entry || shown.has(c.entry.id));
-  }, [entryQuery.data, others, siteRead, entries, entry]);
+  const pageComments = useMemo(() => (entry === null ? NONE : onPage(read.filter((c) => c.entry.id === entry), read, entry, locale, found)), [entry, read, locale, found]);
+  const shows = useCallback((comment: Comment) => shown.includes(comment.entry.id), [shown]);
+  const markable = useMemo(() => read.filter(shows), [read, shows]);
+  useLiveComments({ entries: shown, changeset });
 
   const [wantedScope, setScope] = useState<Scope>("site");
   const scope = entry === null ? "site" : wantedScope;
@@ -427,7 +423,7 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     mayResolve,
     site: {
       comments: siteComments,
-      total: last === undefined ? null : siteQuery.hasNextPage ? last.total : siteComments.filter(mayBeFixed).length,
+      total: last?.total ?? null,
       isPending: siteQuery.isPending,
       error: siteQuery.data === undefined ? siteQuery.error : null,
       more: siteQuery.hasNextPage ? () => void siteQuery.fetchNextPage() : null,
@@ -435,8 +431,9 @@ export function CommentsProvider({ staged, children }: { staged: Staged | null; 
     },
     page: pageComments,
     markable,
-    pageError: entryQuery.data === undefined ? entryQuery.error : null,
-    pagePending: entry !== null && entryQuery.isPending,
+    shows,
+    pageError: pageQuery.data === undefined ? pageQuery.error : null,
+    pagePending: entry !== null && pageQuery.isPending,
     staged,
     scope,
     setScope,
