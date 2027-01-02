@@ -9,7 +9,7 @@ This quickstart gives you a working blog, with posts, photos, categories, tags, 
 > **Razor**
 >
 > ```sh
-> dnx Aronia.Cli@0.1.0-preview.28 -y -- new MyBlog --starter blog --storage sqlite --frontend razor --yes
+> dnx Aronia.Cli@0.1.0-preview.29 -y -- new MyBlog --starter blog --storage sqlite --frontend razor --yes
 > cd MyBlog
 > dotnet aronia dev
 > ```
@@ -19,7 +19,7 @@ This quickstart gives you a working blog, with posts, photos, categories, tags, 
 > **Astro**
 >
 > ```sh
-> dnx Aronia.Cli@0.1.0-preview.28 -y -- new MyBlog --starter blog --storage sqlite --frontend astro --yes
+> dnx Aronia.Cli@0.1.0-preview.29 -y -- new MyBlog --starter blog --storage sqlite --frontend astro --yes
 > cd MyBlog
 > dotnet aronia dev
 > ```
@@ -29,7 +29,7 @@ This quickstart gives you a working blog, with posts, photos, categories, tags, 
 > **TanStack Start**
 >
 > ```sh
-> dnx Aronia.Cli@0.1.0-preview.28 -y -- new MyBlog --starter blog --storage sqlite --frontend tanstack --yes
+> dnx Aronia.Cli@0.1.0-preview.29 -y -- new MyBlog --starter blog --storage sqlite --frontend tanstack --yes
 > cd MyBlog
 > dotnet aronia dev
 > ```

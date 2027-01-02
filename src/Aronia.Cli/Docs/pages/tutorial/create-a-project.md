@@ -20,21 +20,21 @@ This command creates the project and restores its tools. It needs the .NET 10 SD
 > **TanStack Start**
 >
 > ```sh
-> dnx Aronia.Cli@0.1.0-preview.28 -y -- new Example --frontend tanstack --yes
+> dnx Aronia.Cli@0.1.0-preview.29 -y -- new Example --frontend tanstack --yes
 > cd Example
 > ```
 
 > **Astro**
 >
 > ```sh
-> dnx Aronia.Cli@0.1.0-preview.28 -y -- new Example --frontend astro --yes
+> dnx Aronia.Cli@0.1.0-preview.29 -y -- new Example --frontend astro --yes
 > cd Example
 > ```
 
 > **Razor**
 >
 > ```sh
-> dnx Aronia.Cli@0.1.0-preview.28 -y -- new Example --frontend razor --yes
+> dnx Aronia.Cli@0.1.0-preview.29 -y -- new Example --frontend razor --yes
 > cd Example
 > ```
 

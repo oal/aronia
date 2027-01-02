@@ -50,7 +50,6 @@ export default createServerEntry({ fetch: (request) => aronia(request, (r) => ha
 | `purge` | none | Additional purge callback run after the page cache. |
 | `previewPath` | `/__aronia/preview` | Where the preview routes are mounted. |
 | `revalidatePath` | `/__aronia/revalidate` | Where the revalidate endpoint is mounted. |
-| `publicOrigins` | none | The site's own public origins (`https://www.example.com`), for a server behind a proxy whose request URL is an internal address. The preview entry and `POST /__aronia/form` accept these origins in their same-origin checks; `X-Forwarded-Host` is never trusted. |
 | `secureCookie` | `true` | Marks the preview cookie `Secure`. |
 | `tagHeader` | `Cache-Tag` | Response header carrying cache tags. The default cache reads, caps, and writes this header too. |
 | `maxTags` | `200` | Maximum tags a page's `tagHeader` carries before collapsing to `s:{site}` and `x:{site}` for each site named by its tags or the resolved site. Applies with or without the page cache. The handler caps the union of the page's server functions' tags on the way out. |

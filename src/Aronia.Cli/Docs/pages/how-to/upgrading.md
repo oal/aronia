@@ -42,7 +42,7 @@ A project made with `aronia new` sets the version in three places. Update all th
 In `Directory.Packages.props`, every Aronia package takes its version from one property:
 
 ```xml
-<AroniaVersion>0.1.0-preview.28</AroniaVersion>
+<AroniaVersion>0.1.0-preview.29</AroniaVersion>
 ```
 
 ### The CLI
@@ -50,7 +50,7 @@ In `Directory.Packages.props`, every Aronia package takes its version from one p
 The CLI is a local tool pinned in `.config/dotnet-tools.json`. Update it with:
 
 ```sh
-dotnet tool update --local aronia.cli --version 0.1.0-preview.28
+dotnet tool update --local aronia.cli --version 0.1.0-preview.29
 ```
 
 ### npm packages
@@ -58,7 +58,7 @@ dotnet tool update --local aronia.cli --version 0.1.0-preview.28
 If you have a JavaScript front end, install every `@aronia-cms/*` package listed in `package.json` at the same exact version, for example:
 
 ```sh
-npm install --save-exact @aronia-cms/client@0.1.0-preview.28 @aronia-cms/preview@0.1.0-preview.28 @aronia-cms/react@0.1.0-preview.28 @aronia-cms/richtext@0.1.0-preview.28 @aronia-cms/tanstack-start@0.1.0-preview.28
+npm install --save-exact @aronia-cms/client@0.1.0-preview.29 @aronia-cms/preview@0.1.0-preview.29 @aronia-cms/react@0.1.0-preview.29 @aronia-cms/richtext@0.1.0-preview.29 @aronia-cms/tanstack-start@0.1.0-preview.29
 ```
 
 Include `@aronia-cms/forms` if you draw editor-built forms, and `@aronia-cms/testing` and `aronia-cms` (the CLI for JavaScript projects) if you use them. See the [JavaScript packages reference](/docs/ref/js) for the full list.
