@@ -97,7 +97,7 @@ export function RedirectForm({
               <TextInputField label={t("redirects.col.to")} value={href} onChange={setHref} placeholder="https://" description={t("redirects.to.hint")} autoFocus={given !== ""} />
             )}
             <Button onPress={() => setPicking(true)} data-testid="redirect-pick">
-              {t(page ? "stats.redirect.change" : "stats.redirect.choose")}
+              {t(page ? "redirects.page.change" : "redirects.page.choose")}
             </Button>
           </div>
         )}
@@ -114,7 +114,7 @@ export function RedirectForm({
           {t("redirects.create")}
         </Button>
       </div>
-      <EntryPicker isOpen={picking} onOpenChange={setPicking} targets={pages} model={model} changeset={changeset} title={t("stats.redirect.pickerTitle")} site={site} mayCreate={false} onPick={setPage} />
+      <EntryPicker isOpen={picking} onOpenChange={setPicking} targets={pages} model={model} changeset={changeset} title={t("redirects.page.pickerTitle")} site={site} mayCreate={false} onPick={setPage} />
     </form>
   );
 }

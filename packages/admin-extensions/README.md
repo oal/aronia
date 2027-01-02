@@ -435,9 +435,41 @@ export function SubmissionCount({ count }: { count: number }) {
 
 The form is chosen by `Intl.PluralRules` in the language of the catalog the text came from, from the number given as `count`. A missing language text falls back to English, and then English's plural rules choose its form. A plural message requires `count: number` in the type.
 
+## Creating entries and redirects
+
+A section can open the admin's own dialogs for a new entry and a new redirect with values filled in. The admin decides whether the person may create, picks the layer, writes a path that was counted decoded as a redirect's `from`, and opens what was made in its editor.
+
+```tsx
+import { Button, useMessages, useNewEntry, useNewRedirect } from "@aronia-cms/admin-extensions";
+
+const messages = {
+  en: { createPage: "Create page", newPage: "New page for {term}", createRedirect: "Create redirect" },
+} as const;
+
+export function MissingPageActions({ term, path }: { term: string; path: string }) {
+  const t = useMessages(messages);
+  const newPage = useNewEntry("pages");
+  const newRedirect = useNewRedirect();
+  return (
+    <>
+      {newPage ? <Button onPress={() => void newPage({ heading: t("newPage", { term }), title: term })}>{t("createPage")}</Button> : null}
+      {newRedirect ? <Button onPress={() => void newRedirect({ path })}>{t("createRedirect")}</Button> : null}
+    </>
+  );
+}
+```
+
+- `useNewEntry(types)` returns a function that opens the admin's New entry dialog, or `null` where the person can't create or it isn't known yet. `types` is `"pages"` (every type with a page) or a list of type keys. Components, assets, singletons, redirect types, unknown keys and types the person can't make are left out; an unknown key is named in the console. It is null under All sites. Only in a section.
+- `useNewRedirect()` is the same for a redirect, and is null too where the model has no redirect type. The redirect dialog, which brings the entry picker and every field editor, loads lazily and is warmed as soon as this hook gives a function.
+- The dialog's heading and the suggestion's note are the extension's own, in the admin's language (`heading`, `note`); the other texts are the admin's.
+- The promise resolves as the dialog closes to a `MadeEntry` (`id`, `type`, `locale`, `changeset`), or `null`. The admin opens what was made in its editor, in its layer and language, so don't navigate yourself. `changeset` is `null` for the shared draft. A second call while a dialog is open resolves to `null` and writes a `console.error`.
+- `NewEntryValues` has `heading`, optional `title` and optional `locale` (the site's default when left out or not one of the site's). `NewRedirectValues` has `path` (decoded, from its first `/`; one without it rejects with a `TypeError`), optional `locale` and optional `suggestion` (`{ id, type, title, note? }`; dropped with a `console.error` when its type has no page on the site).
+- The person can't close a dialog while it is creating. A change of the section's path, a failure or leaving the section closes it, and the promise then waits for a running create to end. Once a create fails, Cancel, Escape and a press outside work again.
+- The core judges the rest: its refusal shows in the dialog with the input kept.
+
 ## Types
 
-The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `ListFilters`, `ListPageProps`, `FilterChoiceProps`, `NothingMatchesProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
+The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `ListFilters`, `ListPageProps`, `FilterChoiceProps`, `NothingMatchesProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, `MadeEntry`, `NewEntryValues`, `NewRedirectValues`, `OpenNewEntry`, `OpenNewRedirect`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
 
 ## Styling
 

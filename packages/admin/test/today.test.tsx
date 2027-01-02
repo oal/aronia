@@ -4,8 +4,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mergeNewest, sortChangesets, type Changeset, type Detail } from "../src/model/today.js";
 import { isPerson } from "../src/model/review.js";
-import { ago, changesets, editorHost, ids, libraryHost, people } from "../testing/fixtures.js";
-import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
+import { ago, changesets, editorHost, ids, libraryHost, manifest, people } from "../testing/fixtures.js";
+import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Answer, type Call, type Handler, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
 afterEach(() => {
@@ -462,6 +462,82 @@ describe("Today", () => {
   }, 15_000);
 });
 
+const WELCOME_MADE = "0195f3b0-0000-7000-8000-00000000c0de";
+
+function welcomeEntry(): Json {
+  return {
+    id: WELCOME_MADE,
+    type: "article",
+    locale: "en",
+    sys: {
+      site: null,
+      version: null,
+      revision: 1,
+      status: "unpublished",
+      title: "First article",
+      url: null,
+      locales: ["en"],
+      createdAt: "2026-11-29T10:00:00Z",
+      updatedAt: "2026-11-29T10:00:00Z",
+      publishedAt: null,
+      firstPublishedAt: null,
+      parent: null,
+      leases: [],
+    },
+    fields: { title: "First article" },
+  };
+}
+
+function welcomeManifest(): Json {
+  return {
+    ...(manifest as { [key: string]: Json }),
+    types: (manifest as { types: Json[] }).types.map((type) =>
+      type !== null && typeof type === "object" && !Array.isArray(type) && type["key"] === "article"
+        ? {
+            ...type,
+            fields: [...((type["fields"] as Json[]) ?? []), { key: "tag", kind: "ref", targets: ["tag"], label: "Tag", nullable: true, localized: true, requiresTargetLanguage: true }],
+          }
+        : type,
+    ),
+  };
+}
+
+function welcomeHost(options: { delayTreeMs?: number; manifestOf?: Json; localesFail?: boolean; onCreate?: () => Answer | Promise<Answer>; onRead?: () => Answer; events?: string[] } = {}): Handler {
+  const base = libraryHost();
+  let trees = 0;
+  return async (call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    if (path === `${BASE}/sites/main/tree`) {
+      trees++;
+      options.events?.push(`tree:${trees}`);
+      if (trees > 1 && (options.delayTreeMs ?? 30) > 0) await new Promise((resolve) => setTimeout(resolve, options.delayTreeMs ?? 30));
+      return { status: 200, body: { site: "main", changeset: null, items: [], next: null } };
+    }
+    if (path === `${BASE}/schema` && options.manifestOf !== undefined) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifestOf } };
+    if (path === `${BASE}/entries` && call.method === "POST") {
+      options.events?.push("create");
+      return options.onCreate ? await options.onCreate() : { status: 201, body: { entry: welcomeEntry() } };
+    }
+    if (path === `${BASE}/entries/${WELCOME_MADE}` && call.method === "GET") {
+      options.events?.push("read");
+      return options.onRead ? options.onRead() : { status: 200, body: welcomeEntry() };
+    }
+    if (options.localesFail && path === `${BASE}/entries/${WELCOME_MADE}/locales`) return problem(403, "refused", "missingPermission", "You can't add this language.", "Ask for access.");
+    return base(call);
+  };
+}
+
+async function beginWelcomeCreate(type = "Article", field = "Title"): Promise<HTMLElement> {
+  const welcome = await screen.findByTestId("welcome");
+  fireEvent.click(within(welcome).getByTestId("welcome-new-page"));
+  const dialog = await screen.findByTestId("new-entry-dialog");
+  fireEvent.click(within(dialog).getByRole("radio", { name: type }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  const step = await within(dialog).findByTestId("create-step");
+  fireEvent.change(within(step).getByRole("textbox", { name: field }), { target: { value: "First article" } });
+  return step;
+}
+
 describe("/admin", () => {
   it("opens the site's first page with Today chosen the first time, and the tab the person left after that", async () => {
     const fake = fakeHost(libraryHost());
@@ -497,6 +573,97 @@ describe("/admin", () => {
     expect(welcome.textContent).toContain("Library is ready for its first page. Nothing is visible to visitors until you publish.");
     expect(within(welcome).getByTestId("welcome-new-page")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("makes an article from the welcome page and opens it while the tree refetches", async () => {
+    const events: string[] = [];
+    const view = renderAt("/admin/", fakeHost(welcomeHost({ delayTreeMs: 30, events })));
+    const step = await beginWelcomeCreate();
+    const invalidate = vi.spyOn(view.queries, "invalidateQueries");
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/entries/${WELCOME_MADE}`));
+    expect(screen.queryByTestId("new-entry-dialog")).toBeNull();
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(1);
+    expect(events.indexOf("tree:2")).toBeGreaterThan(events.indexOf("read"));
+  });
+
+  it("keeps a failed read's error in the welcome page's dialog and refreshes content when it closes", async () => {
+    const view = renderAt(
+      "/admin/",
+      fakeHost(welcomeHost({ delayTreeMs: 30, onRead: () => problem(500, "internal", "internal", "The entry couldn't be read.", "Try again.") })),
+    );
+    const step = await beginWelcomeCreate();
+    await waitFor(() => expect(view.queries.getQueryData(["content", "change-count"])).toBeTypeOf("number"));
+    const before = view.queries.getQueryData<number>(["content", "change-count"])!;
+    const invalidate = vi.spyOn(view.queries, "invalidateQueries");
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    const dialog = screen.getByTestId("new-entry-dialog");
+    expect(await within(dialog).findByText(/The entry couldn't be read\./)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Open" })).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(screen.getByTestId("welcome")).toBeTruthy();
+    expect(screen.getByTestId("new-entry-dialog")).toBeTruthy();
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(0);
+    expect(view.queries.getQueryData<number>(["content", "change-count"])).toBe(before);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(view.queries.getQueryData<number>(["content", "change-count"])).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+  });
+
+  it("keeps the missing languages notice on the welcome page without refreshing until it closes", async () => {
+    const view = renderAt("/admin/", fakeHost(welcomeHost({ delayTreeMs: 30, manifestOf: welcomeManifest(), localesFail: true })));
+    const step = await beginWelcomeCreate("Tag", "Label");
+    await waitFor(() => expect(view.queries.getQueryData(["content", "change-count"])).toBeTypeOf("number"));
+    const before = view.queries.getQueryData<number>(["content", "change-count"])!;
+    const invalidate = vi.spyOn(view.queries, "invalidateQueries");
+    fireEvent.click(within(step).getByRole("checkbox", { name: "Norwegian Bokmål" }));
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    const dialog = screen.getByTestId("new-entry-dialog");
+    expect((await within(dialog).findByTestId("create-missing-languages")).textContent).toContain("Norwegian Bokmål");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(screen.getByTestId("welcome")).toBeTruthy();
+    expect(screen.getByTestId("new-entry-dialog")).toBeTruthy();
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(0);
+    expect(view.queries.getQueryData<number>(["content", "change-count"])).toBe(before);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(view.queries.getQueryData<number>(["content", "change-count"])).toBe(before + 1));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/entries/${WELCOME_MADE}`));
+  });
+
+  it("refreshes content once when the welcome page goes away during a create", async () => {
+    let asked = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<Answer>((resolve) => {
+      release = () => resolve({ status: 201, body: { entry: welcomeEntry() } });
+    });
+    const view = renderAt(
+      "/admin/",
+      fakeHost(
+        welcomeHost({
+          onCreate: () => {
+            asked++;
+            return held;
+          },
+          onRead: () => problem(500, "internal", "internal", "The entry couldn't be read.", "Try again."),
+        }),
+      ),
+    );
+    const step = await beginWelcomeCreate();
+    const invalidate = vi.spyOn(view.queries, "invalidateQueries");
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(asked).toBe(1));
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(0);
+    view.unmount();
+    await act(async () => release());
+    await waitFor(() => expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "content")).toHaveLength(1);
   });
 
   it("doesn't call a site empty for someone who may not read its pages", async () => {

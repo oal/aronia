@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 
-function mainScript(): string[] {
+function staticFrom(entry: string): string[] {
   const seen = new Set<string>();
   const visit = (file: string) => {
     if (seen.has(file)) return;
@@ -17,8 +17,12 @@ function mainScript(): string[] {
       visit(existsSync(`${path}.tsx`) ? `${path}.tsx` : `${path}.ts`);
     }
   };
-  visit(join(src, "main.tsx"));
+  visit(join(src, entry));
   return [...seen].map((f) => relative(src, f));
+}
+
+function mainScript(): string[] {
+  return staticFrom("main.tsx");
 }
 
 it("leaves the field editors and the changeset page out of the main script", () => {
@@ -30,4 +34,11 @@ it("leaves the field editors and the changeset page out of the main script", () 
 it("leaves the extension runtime and the section host out of the main script", () => {
   const files = mainScript();
   expect(files.filter((f) => ["extensions/runtime.tsx", "extensions/sections/runtime.tsx", "extensions/sections/SectionHost.tsx"].includes(f))).toEqual([]);
+});
+
+it("gives the section host no static path to the redirect dialog's entry picker", () => {
+  const files = staticFrom("extensions/sections/SectionHost.tsx");
+  expect(files).toContain("extensions/sections/CreateDialogs.tsx");
+  expect(files).not.toContain("pages/content/RedirectDialog.tsx");
+  expect(files).not.toContain("editor/Picker.tsx");
 });

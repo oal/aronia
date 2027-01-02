@@ -4,8 +4,9 @@
 // layer. Once made, the entry opens in the editor.
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
+import type { MadeEntry } from "@aronia-cms/admin-extensions";
 import { Button, Notice } from "../../components/ui.js";
 import { CreateStep, type CreateScope, type FixedParent, type SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -21,6 +22,8 @@ export function NewEntryDialog({
   title,
   suggested,
   onCreated,
+  onMade,
+  onBusyChange,
   from = "typeList",
 }: {
   isOpen: boolean;
@@ -35,6 +38,10 @@ export function NewEntryDialog({
   suggested?: SuggestedParent | undefined;
   /** Told once the entry is made, as it opens. */
   onCreated?: ((id: string) => void) | undefined;
+  /** Told as entries.create answers, before the entry is read. */
+  onMade?: ((made: MadeEntry) => void) | undefined;
+  /** Told when creating starts and ends. */
+  onBusyChange?: ((busy: boolean) => void) | undefined;
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
   /** Where the dialog was opened from: a type list or the command palette. */
@@ -44,22 +51,48 @@ export function NewEntryDialog({
   const { t } = i18n;
   const navigate = useNavigate();
   const client = useQueryClient();
+  const mounted = useRef(true);
+  /** An entry was made and the content refresh hasn't run yet. */
+  const made = useRef(false);
+  const refreshed = useRef(false);
+  /** Whether the dialog is open now, for a create that answers after it closed. */
+  const open = useRef(isOpen);
+  open.current = isOpen;
+  const refresh = useCallback(() => {
+    if (!made.current || refreshed.current) return;
+    refreshed.current = true;
+    void client.invalidateQueries({ queryKey: ["content"] });
+  }, [client]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      refresh();
+    };
+  }, [refresh]);
+  const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState<string | null>(types.length === 1 ? (types[0]?.key ?? null) : null);
   const [choice, setChoice] = useState<string>(types[0]?.key ?? "");
   const [missing, setMissing] = useState<{ id: string; locale: string | null; changeset: string | null; languages: readonly string[] } | null>(null);
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      refresh();
+      return;
+    }
+    made.current = false;
+    refreshed.current = false;
+    setBusy(false);
     setChosen(types.length === 1 ? (types[0]?.key ?? null) : null);
     setChoice(types[0]?.key ?? "");
     setMissing(null);
     // Each opening starts again from the type.
-  }, [isOpen]);
+  }, [isOpen, refresh]);
   const type = chosen ? scope.model.types.get(chosen) : undefined;
   const openCreated = (id: string, locale: string | null, changeset: string | null) => {
     onClose();
-    // The tree and the lists show it.
-    void client.invalidateQueries({ queryKey: ["content"] });
+    refresh();
     onCreated?.(id);
+    if (!mounted.current) return;
     void navigate({
       to: "/entries/$id",
       params: { id },
@@ -67,7 +100,13 @@ export function NewEntryDialog({
     });
   };
   return (
-    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(open) => (open ? undefined : onClose())} isDismissable>
+    <ModalOverlay
+      className="modal-overlay"
+      isOpen={isOpen}
+      onOpenChange={(open) => (open || busy ? undefined : onClose())}
+      isDismissable={!busy}
+      isKeyboardDismissDisabled={busy}
+    >
       <Modal className="modal modal-wide">
         <Dialog className="dialog" data-testid="new-entry-dialog">
           <Heading slot="title" className="dialog-title">
@@ -99,10 +138,19 @@ export function NewEntryDialog({
               parent={parent}
               suggested={suggested}
               title={title}
+              onMade={(entry) => {
+                made.current = true;
+                onMade?.(entry);
+                // Closed or gone while the create was out: there is nothing left to show, so refresh now.
+                if (!mounted.current || !open.current) refresh();
+              }}
+              onBusy={(next) => {
+                setBusy(next);
+                onBusyChange?.(next);
+              }}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
               onCreated={(entry, _created, changeset, missingLanguages) => {
                 if (missingLanguages.length > 0) {
-                  void client.invalidateQueries({ queryKey: ["content"] });
                   onCreated?.(entry.id);
                   setMissing({ id: entry.id, locale: entry.locale, changeset, languages: missingLanguages });
                   return;

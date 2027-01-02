@@ -19,6 +19,8 @@ import {
   useChangeCount,
   useChosenSite,
   useMessages,
+  useNewEntry,
+  useNewRedirect,
   useRefreshAdmin,
   useSectionNavigate,
   useWorkingIn,
@@ -28,8 +30,13 @@ import {
   type FilterChoiceProps,
   type ListFilters,
   type ListPageProps,
+  type MadeEntry,
   type MessageCatalogs,
+  type NewEntryValues,
+  type NewRedirectValues,
   type NothingMatchesProps,
+  type OpenNewEntry,
+  type OpenNewRedirect,
   type Translate,
 } from "../src/index.js";
 
@@ -101,6 +108,32 @@ function checksSectionChoices() {
   go([], {}, { replace: true });
   go(["week"], { open: "true" }, { replace: false });
   void count;
+}
+
+function checksCreateDialogs() {
+  const newPage: OpenNewEntry | null = useNewEntry("pages");
+  const newEntry: OpenNewEntry | null = useNewEntry(["article", "eventPage"]);
+  const newRedirect: OpenNewRedirect | null = useNewRedirect();
+  const pageValues: NewEntryValues = { heading: "New page", title: "Hours", locale: "en" };
+  const redirectValues: NewRedirectValues = {
+    path: "/hours",
+    locale: null,
+    suggestion: { id: "e-1", type: "landingPage", title: "Opening hours", note: "Closest page preselected." },
+  };
+  const made: Promise<MadeEntry | null> = newPage!({ heading: "New page" });
+  const fromRedirect: Promise<MadeEntry | null> = newRedirect!({ path: "/hours" });
+  void newEntry;
+  void made;
+  void fromRedirect;
+  void pageValues;
+  void redirectValues;
+  // @ts-expect-error a heading is required
+  void newPage!({});
+  // @ts-expect-error a redirect needs its path
+  void newRedirect!({});
+  const entry = null as unknown as MadeEntry;
+  // @ts-expect-error a MadeEntry is read-only
+  entry.id = "e-1";
 }
 
 function checksComponents() {
@@ -242,6 +275,7 @@ describe("the public types", () => {
     expectTypeOf(checksTranslations).toBeFunction();
     expectTypeOf(checksInlineCatalog).toBeFunction();
     expectTypeOf(checksSectionChoices).toBeFunction();
+    expectTypeOf(checksCreateDialogs).toBeFunction();
     expectTypeOf(checksComponents).toBeFunction();
   });
 

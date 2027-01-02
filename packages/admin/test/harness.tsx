@@ -56,13 +56,22 @@ export async function fromMenu(button: string, item: string | RegExp): Promise<v
  * computed colours, which happy-dom doesn't do, so it is left to the browser run (scripts/admin-e2e.mjs).
  */
 export async function axeViolations(): Promise<string[]> {
-  // A preview iframe's site is checked in its own browser run (it loads no page here).
-  const results = await axe.run(document.body, {
-    iframes: false,
-    rules: { "color-contrast": { enabled: false } },
-    resultTypes: ["violations"],
-  });
-  return results.violations.map((v) => `${v.id} (${v.impact ?? "?"}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+  // A preview iframe's site is checked in its own browser run (it loads no page here). React Aria's visually hidden live
+  // announcer stays on document.body between tests, holding a label of a button that cleanup removed: leave it out.
+  const announcer = document.querySelector("[data-live-announcer]");
+  const parent = announcer?.parentNode ?? null;
+  const next = announcer?.nextSibling ?? null;
+  announcer?.remove();
+  try {
+    const results = await axe.run(document.body, {
+      iframes: false,
+      rules: { "color-contrast": { enabled: false } },
+      resultTypes: ["violations"],
+    });
+    return results.violations.map((v) => `${v.id} (${v.impact ?? "?"}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+  } finally {
+    if (announcer !== null && parent !== null) parent.insertBefore(announcer, next);
+  }
 }
 
 /** What `entries.validate` answers for an entry with this problem. */
