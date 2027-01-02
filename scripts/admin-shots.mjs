@@ -11830,7 +11830,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
       type: "article",
       site: "main",
       locale: "en",
-      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", publishedOn: "2026-12-14", kind: "guide", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`) },
+      fields: { slug: `soup-${randomUUID().slice(0, 8)}`, heading: "A soup for cold days", summary: "An hour on the stove, and dinner is ready.", publishedOn: "2026-12-14", kind: "guide", body: md(`Chop the onions and let them soften in butter.\n\n${serving}`), sections: [{ type: "hero", fields: { headline: "More soups", callToAction: { kind: "external", url: "https://example.com/soups" } } }] },
     })
   ).entry.id;
   await asDev("POST", `entries/${article}/publish`, {});
@@ -11875,9 +11875,71 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await shoot(a.page, "thread-en-light-desktop");
   await a.page.keyboard.press("Escape");
   await gone(a.popover, "Escape left the thread open");
-  ok("words selected on the page were commented on and answered, and the page marks them");
+  // The site's elements are what they were without the marks, and React found them as the server rendered them.
+  const rendered = () => a.site.locator("body").evaluate((body) => {
+    const copy = body.cloneNode(true);
+    for (const own of copy.querySelectorAll("[data-aronia-ui]")) own.remove();
+    return copy.innerHTML;
+  });
+  const marked = await rendered();
+  const marks = (on) => a.page.getByTestId("comments-tab").getByRole("checkbox", { name: "Show comments on the page" }).setChecked(on, { force: true });
+  await a.page.getByTestId("comments-button").click();
+  await marks(false);
+  await gone(a.marker, "the marker stayed when the marks were hidden");
+  if ((await rendered()) !== marked) fail("the marks changed the site's own elements");
+  await marks(true);
+  await shown(a.marker, "the marker didn't come back with the marks");
+  await a.page.getByTestId("comments-button").click();
+  const hydration = a.errors.filter((e) => /hydrat|React error #(418|421|423|425)/i.test(e));
+  if (hydration.length > 0) fail(`the page with marks wasn't hydrated as rendered: ${hydration[0]}`);
+  ok("words selected on the page were commented on and answered, and the page marks them without a change to its elements");
 
-  // 2. The marker opens the thread; a double-click offers both ways to change a word; the keys comment on the whole page.
+  // 2. What isn't text: a link's label is quoted too, and nobody says that it has changed. Dragging a link moves the link, so its
+  // words are selected the way the browser's own Select all would, and the keys open the composer from inside the page.
+  const button = a.site.locator("a.button", { hasText: "example.com/soups" });
+  await button.scrollIntoViewIfNeeded();
+  await button.evaluate((link) => {
+    link.focus();
+    link.ownerDocument.getSelection().selectAllChildren(link);
+  });
+  await shown(here, "selecting a link's label offered no Comment");
+  await a.page.keyboard.press("Control+Alt+KeyM");
+  await until("the keys didn't open the composer from the page", () => a.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "comment-new"));
+  await a.page.keyboard.type("Does this page exist yet?");
+  await a.page.keyboard.press("Control+Enter");
+  await shown(a.thread.getByText("Does this page exist yet?"), "the comment on a link wasn't taken");
+  const linked = (await listed()).find((c) => c.body === "Does this page exist yet?") ?? fail("the API doesn't list the comment on a link");
+  if (!/^sections\[.+\]\.callToAction$/.test(linked.anchor.path ?? "") || linked.anchor.quote !== "https://example.com/soups" || linked.textChanged !== null)
+    fail(`the comment on a link is ${JSON.stringify(linked.anchor)}, textChanged ${linked.textChanged}`);
+  if (await a.page.getByTestId("comment-text-changed").count()) fail("the thread says that a link's label has changed, which nobody compared");
+
+  // A session that ends while somebody writes: they sign in again, and find what they wrote.
+  await a.page.getByTestId("comment-reply").fill("It does, since Monday");
+  const ended = (route) => route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+  for (const url of ["**/auth/session/token", "**/api/authoring/v1/comments/*/replies"]) await a.page.route(url, ended);
+  const signIn = a.page.waitForURL(/\/auth\/(sign-?in|login)/, { timeout: 15_000 }).catch(() => fail(`an ended session didn't lead to the sign-in page, but to ${a.page.url()}`));
+  await a.page.getByTestId("comment-reply-send").click();
+  await signIn;
+  for (const url of ["**/auth/session/token", "**/api/authoring/v1/comments/*/replies"]) await a.page.unroute(url, ended);
+  await a.page.goto(`${host}/admin/entries/${article}?locale=en&mode=browse`);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the page didn't load after signing in"));
+  await a.page.getByTestId("comments-button").click();
+  const row = (id) => a.page.locator(`[data-testid="comment-row"][data-comment="${id}"]`);
+  await row(linked.id).getByRole("button").click();
+  await shown(a.thread, "the row didn't open its thread");
+  if ((await a.page.getByTestId("comment-reply").inputValue()) !== "It does, since Monday") fail("what was being written is gone after signing in again");
+
+  // Somebody else deletes the comment meanwhile: the thread says so and keeps the answer.
+  await asDev("POST", `comments/${linked.id}/delete`, {});
+  await shown(a.page.getByTestId("comment-gone"), "the thread doesn't say that its comment was deleted");
+  await until("the focus was lost with the comment", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="comment-popover"]') !== null));
+  await check(a.page, a.errors, "a thread whose comment was deleted (en, light, desktop)");
+  await shoot(a.page, "deleted-en-light-desktop");
+  await a.page.getByTestId("comment-close").click();
+  await a.page.getByTestId("comments-button").click();
+  ok("a link's label takes a comment, and a half-written answer outlives a session that ends and a comment that is deleted");
+
+  // 3. The marker opens the thread; a double-click offers both ways to change a word; the keys comment on the whole page.
   await a.marker.first().click();
   await shown(a.thread, "the marker didn't open the thread");
   await until("the thread didn't take the focus", () => a.page.evaluate(() => document.activeElement?.closest('[data-testid="comment-popover"]') !== null));
@@ -11900,13 +11962,12 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await a.page.getByTestId("comment-close").click();
   ok("the marker, a double-click and the keys each lead to a comment");
 
-  // 3. Fixed in a changeset by the API: the page and the list say so without a reload.
+  // 4. Fixed in a changeset by the API: the page and the list say so without a reload.
   const changeset = (await asDev("POST", "changesets", { title: "Comment fixes" })).id;
   await asDev("PATCH", `entries/${article}`, { locale: "en", changeset, set: { body: md("Chop the onions and let them soften in butter.\n\nServe it with sourdough and butter.") } });
   await asDev("POST", `comments/${comment.id}/fixed`, { changeset, reply: "Named the bread." });
   await shown(a.site.locator("#aronia-comments .marker.fixed"), "the page never showed that the comment is fixed");
   await a.page.getByTestId("comments-button").click();
-  const row = (id) => a.page.locator(`[data-testid="comment-row"][data-comment="${id}"]`);
   await shown(row(comment.id).getByText("Fixed in Comment fixes"), "the list doesn't say which request the comment is fixed in");
   if (await row(comment.id).getByRole("checkbox").isChecked()) fail("a comment already fixed is ticked for an agent");
   await row(comment.id).getByRole("button").click();
@@ -11916,7 +11977,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await a.page.getByTestId("comment-close").click();
   ok("marked fixed in a changeset by the API, the comment says so on the page, in the list and in its thread");
 
-  // 4. Published: resolved, and off the page and the list.
+  // 5. Published: resolved, and off the page and the list.
   await asDev("POST", `changesets/${changeset}/publish`, {});
   const [after] = await listed("&state=all").then((all) => all.filter((c) => c.id === comment.id));
   if (after?.state !== "resolved") fail(`after publishing the comment is ${after?.state}, not resolved`);
@@ -11926,7 +11987,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await a.context.close();
   ok("publishing the changeset resolved the comment, and it left the page and the list");
 
-  // 5. On a phone, in Norwegian and dark: the list, then the thread as a sheet over the bar.
+  // 6. On a phone, in Norwegian and dark: the list, then the thread as a sheet over the bar.
   await asDev("POST", "comments", { entry: article, locale: "en", path: "summary", quote: "An hour on the stove", body: "Is it an hour with a lid on?" });
   const p = await start({ viewport: { width: 390, height: 844 }, touch: true, lang: "nb", theme: "dark" });
   await p.page.getByTestId("panel-toggle").tap();
