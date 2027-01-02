@@ -1,7 +1,7 @@
 // A list's filters in the panel's Site tab (docs/spec/13-admin.md#content), under Find and in the place of the site's pages,
 // which are one press away and give way to the filters again. The list itself is on the stage. Over the page, where the
 // panel hides the list, a button at its foot shows it.
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button as AriaButton, Label, Radio, RadioGroup } from "react-aria-components";
 import { useI18n } from "../i18n/i18n.js";
 import { useMediaQuery } from "../editor/preview/layout.js";
@@ -11,6 +11,9 @@ import { Button, EmptyState, type Option } from "./ui.js";
 
 const TITLE = "list-panel-title";
 const SEARCH = "list-panel-search";
+
+/** How many times Clear filters was pressed, so a search with a write still pending drops it. */
+const ListPanelContext = createContext(0);
 
 export interface ListPanelProps {
   /** What the list has, as its page's heading says. */
@@ -32,6 +35,7 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
   const { take, taken } = panel;
   const beside = useMediaQuery(PANEL_BESIDE);
   const back = useRef(false);
+  const [cleared, setCleared] = useState(0);
   const pages = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     take(true);
@@ -79,6 +83,7 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
                   variant="quiet"
                   size="sm"
                   onPress={() => {
+                    setCleared((n) => n + 1);
                     onClear();
                     document.getElementById(TITLE)?.focus();
                   }}
@@ -88,7 +93,7 @@ export function ListPanel({ name, active, onClear, count, alone = false, childre
               </div>
             ) : null}
           </div>
-          {children}
+          <ListPanelContext value={cleared}>{children}</ListPanelContext>
           {beside || alone ? null : wayBack}
           <div className="list-panel-done">
             <Button variant="primary" onPress={panel.picked}>
@@ -198,9 +203,12 @@ export function PanelChoice<T extends string>({ label, value, options, onChange 
 /** A list's own search. `value` changes once the typing pauses, or at Enter, which over the page shows the list too. */
 export function PanelSearch({ label, value, onChange, testId, children }: { label: string; value: string; onChange: (value: string) => void; testId?: string; children?: ReactNode }) {
   const { panel } = useContext(ShellContext);
+  const cleared = useContext(ListPanelContext);
+  const lastClear = useRef(cleared);
   const [text, setText] = useState(value);
   const sent = useRef(value);
   const latest = useRef(onChange);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     latest.current = onChange;
   });
@@ -210,6 +218,15 @@ export function PanelSearch({ label, value, onChange, testId, children }: { labe
     sent.current = value;
     setText(value);
   }, [value]);
+  // Clear filters drops a write still waiting on its pause, even when `value` was already empty.
+  useEffect(() => {
+    if (cleared === lastClear.current) return;
+    lastClear.current = cleared;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    sent.current = "";
+    setText("");
+  }, [cleared]);
   const send = () => {
     if (text.trim() === sent.current.trim()) return;
     sent.current = text.trim();
@@ -218,8 +235,11 @@ export function PanelSearch({ label, value, onChange, testId, children }: { labe
   // A new redraw of the list doesn't put the pause off: only new text does.
   useEffect(() => {
     if (text.trim() === sent.current.trim()) return;
-    const timer = setTimeout(send, 250);
-    return () => clearTimeout(timer);
+    timer.current = setTimeout(send, 250);
+    return () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    };
   }, [text]);
   return (
     <div className="field panel-search">
