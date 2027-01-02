@@ -84,9 +84,13 @@ export interface PagePanel {
   take: (taken: boolean) => void;
   /** Something in the panel was picked: over the page, the panel makes way for it. */
   picked: () => void;
+  /** How many times Clear filters was pressed, so a search with a write still pending drops it. */
+  cleared: number;
+  /** Says that a list's filters were cleared, from either Clear filters button. */
+  clearFilters: () => void;
 }
 
-const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, taken: false, take: () => {}, picked: () => {} };
+const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, taken: false, take: () => {}, picked: () => {}, cleared: 0, clearFilters: () => {} };
 
 /** How the bar lays itself out, by how much text fits in it (Bar.tsx). */
 export type BarSize = "wide" | "medium" | "rows" | "small" | "phone" | "narrow" | "tight";

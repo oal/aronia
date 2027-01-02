@@ -114,6 +114,38 @@ function BranchListPage({ path, search }: { path: readonly string[]; search: Rea
   );
 }
 
+function StageClearList({ path, search }: { path: readonly string[]; search: Readonly<Record<string, string>> }) {
+  const go = useSectionNavigate();
+  const q = search["q"] ?? "";
+  const show = search["show"] === "open" ? "open" : "all";
+  const write = (nextQ: string, nextShow: string) =>
+    go(path, { ...(nextQ ? { q: nextQ } : {}), ...(nextShow === "all" ? {} : { show: nextShow }) }, { replace: true });
+  return (
+    <ListPage
+      title="Branches"
+      filters={{
+        active: show === "all" ? 0 : 1,
+        onClear: () => write("", "all"),
+        count: { shown: 0 },
+        search: { label: "Search", value: q, onChange: (next) => write(next, show), testId: "branch-search" },
+        children: (
+          <FilterChoice
+            label="Show"
+            value={show}
+            onChange={(next) => write(q, next)}
+            options={[
+              { id: "all", label: "All" },
+              { id: "open", label: "Open" },
+            ]}
+          />
+        ),
+      }}
+    >
+      <NothingMatches icon="search" title="No branches match" />
+    </ListPage>
+  );
+}
+
 function PartList() {
   return (
     <ListPage title="Branches" filters={{ active: 1, onClear: () => undefined, count: { shown: 0 } }}>
@@ -190,6 +222,7 @@ function branchesModule(): AdminExtension {
         }
         if (path[0] === "broken") return <BrokenList />;
         if (path[0] === "redraw") return <RedrawingList search={search} />;
+        if (path[0] === "stage") return <StageClearList path={path} search={search} />;
         if (path[0] === "part") return <PartList />;
         if (path[0] === "two") return <TwoLists />;
         return <BranchListPage path={path} search={search} />;
@@ -251,6 +284,21 @@ describe("an extension's list page", () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(within(screen.getByTestId("list-panel")).queryByText(/active filters?/)).toBeNull();
     expect(within(screen.getByTestId("list-panel")).getByTestId("list-count").textContent).toBe("2 items");
+  });
+
+  it("drops a pending search when Clear filters on the empty list is pressed at once, and empties the box", async () => {
+    const { router } = open("/admin/branches/stage?show=open");
+    const main = within(await screen.findByRole("main"));
+    const clear = await main.findByRole("button", { name: "Clear filters" });
+    const searchbox = screen.getByTestId<HTMLInputElement>("branch-search");
+    fireEvent.change(searchbox, { target: { value: "cen" } });
+    fireEvent.click(clear);
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(router.state.location.search).toEqual({});
+    expect(screen.getByTestId<HTMLInputElement>("branch-search").value).toBe("");
   });
 
   it("draws NothingMatches in a card with Clear filters when filters are set, and the heading takes the focus", async () => {

@@ -706,6 +706,30 @@ describe("the asset picker", () => {
     expect(h.calls.some((c) => c.method === "PATCH")).toBe(false);
   });
 
+  it("drops a pending search when Clear filters on the empty picker list is pressed at once", async () => {
+    const h = pickerHost((call) =>
+      pathOf(call) === `${BASE}/entries` && call.method === "GET" && url(call).searchParams.get("editedBy") === "me"
+        ? { status: 200, body: { items: [], next: null } }
+        : undefined,
+    );
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from Media…" }));
+    const picker = await screen.findByTestId("entry-picker");
+    await within(picker).findByRole("searchbox", { name: "Search media" });
+    fireEvent.click(within(picker).getByRole("checkbox", { name: "Edited by me" }));
+    await within(picker).findByText("No media matches these filters.");
+    const stage = within(picker.querySelector<HTMLElement>(".asset-picker-stage")!);
+    const searchbox = within(picker).getByRole<HTMLInputElement>("searchbox", { name: "Search media" });
+    fireEvent.change(searchbox, { target: { value: "cen" } });
+    fireEvent.click(stage.getByRole("button", { name: "Clear filters" }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(within(picker).getByRole<HTMLInputElement>("searchbox", { name: "Search media" }).value).toBe("");
+    expect(finds(h).some((call) => url(call).searchParams.get("q") === "cen")).toBe(false);
+  });
+
   it("finds a picture by words of its title in any order", async () => {
     const found = (call: Call) => libraryRows().filter((r) => hasWords((r as { title: string | null }).title, url(call).searchParams.get("q") ?? ""));
     renderAt(`/admin/entries/${ARTICLE}`, pickerHost((call) => (pathOf(call) === `${BASE}/entries` && call.method === "GET" ? { status: 200, body: { items: found(call), next: null } } : undefined)));

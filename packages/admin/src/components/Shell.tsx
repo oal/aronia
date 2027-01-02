@@ -60,6 +60,8 @@ export function Frame({ children }: { children: ReactNode }) {
   }, [stagedId, stagedSite, follow]);
   const { slots, slotRef } = useSlots();
   const [taken, take] = useState(false);
+  const [cleared, setCleared] = useState(0);
+  const clearFilters = useCallback(() => setCleared((n) => n + 1), []);
   const [barSize, setBarSize] = useState<BarSize>("wide");
   useKeyboardRoom();
   const waiting = useWaiting(true);
@@ -133,7 +135,10 @@ export function Frame({ children }: { children: ReactNode }) {
   latestPath.current = pathname;
   const lapsed = useCallback(() => setLapsedAt(latestPath.current), []);
   const shownTab = panel.open ? panel.tab : null;
-  const controls = useMemo(() => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText, lapsed }), [barSize, slots, shownTab, lend, show, picked, taken, findText, lapsed]);
+  const controls = useMemo(
+    () => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take, cleared, clearFilters }, findText, lapsed }),
+    [barSize, slots, shownTab, lend, show, picked, taken, take, cleared, clearFilters, findText, lapsed],
+  );
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>

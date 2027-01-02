@@ -858,7 +858,29 @@ describe("a type's list", () => {
     await screen.findByTestId("type-list");
     const searchbox = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" });
     fireEvent.change(searchbox, { target: { value: "cen" } });
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    const panel = within(screen.getByTestId("list-panel"));
+    fireEvent.click(panel.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(router.state.location.search).toEqual({});
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" }).value).toBe("");
+  });
+
+  it("drops a pending search when Clear filters on the empty list is pressed at once, and empties the box", async () => {
+    const emptyHost = () =>
+      host((call) => {
+        if (pathOf(call) !== `${BASE}/entries` || call.method !== "GET") return undefined;
+        const status = url(call).searchParams.get("status");
+        return { status: 200, body: { items: status === "changed" ? [] : authors(2), next: null } };
+      });
+    const { router } = renderAt("/admin/content/types/author?status=changed", emptyHost());
+    const main = within(await screen.findByRole("main"));
+    await main.findByText("No matches for these filters.");
+    const searchbox = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" });
+    fireEvent.change(searchbox, { target: { value: "cen" } });
+    fireEvent.click(main.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 350));

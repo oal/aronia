@@ -1,7 +1,7 @@
 // The picker of an asset field (docs/spec/13-admin.md#assets): the media library over the window, with its filters in a
 // panel and Use picture in a bar, as the page behind it has them. The editor stays as it is behind the dialog, with its
 // form, its page and its session: closing gives the person back the field they came from.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { NO_SLOTS, PANEL_BESIDE, ShellContext, type ShellControls } from "../components/frame.js";
 import { ProblemNotice } from "../components/Problem.js";
@@ -74,6 +74,8 @@ function PickerFrame({ types, model, changeset, place, title, readOnly = false, 
   const { t } = useI18n();
   const [search, setSearch] = useState<AssetSearch>({});
   const [chosen, setChosen] = useState<AssetRow | null>(null);
+  const [cleared, setCleared] = useState(0);
+  const clearFilters = useCallback(() => setCleared((n) => n + 1), []);
   const [mine] = useState(() => opening.current);
   // What an answer that took its time asks about: the picker as it is then, not as it was when the wait began.
   const now = useRef({ chosen, readOnly });
@@ -126,9 +128,11 @@ function PickerFrame({ types, model, changeset, place, title, readOnly = false, 
         picked: () => {
           if (latest.current.covers) latest.current.close();
         },
+        cleared,
+        clearFilters,
       },
     }),
-    [site, action, open],
+    [site, action, open, cleared, clearFilters],
   );
   // An asset that is only a shared draft is added to the changeset first (from its shared draft): a reference to it
   // publishes with the changeset only when the changeset holds it.
