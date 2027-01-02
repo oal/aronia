@@ -13,7 +13,12 @@ import {
   SectionTabs,
   SelectField,
   TextAreaField,
+  useChangeCount,
+  useChosenSite,
   useMessages,
+  useRefreshAdmin,
+  useSectionNavigate,
+  useWorkingIn,
   type AdminIconName,
   type EditorProps,
   type MessageCatalogs,
@@ -67,6 +72,27 @@ function checksInlineCatalog() {
   t("hello", { name: "Ada" });
   // @ts-expect-error a catalog written in the call keeps its placeholder
   t("hello");
+}
+
+function checksSectionChoices() {
+  const chosen = useChosenSite();
+  const working = useWorkingIn();
+  const refresh = useRefreshAdmin();
+  const go = useSectionNavigate();
+  const count: number = useChangeCount();
+  void chosen.sites.map((site) => site.label);
+  // @ts-expect-error layerFor needs the entry: null for a new one, or its id
+  void working.layerFor();
+  // @ts-expect-error the refresh function needs the layer: a changeset's id or null
+  void refresh();
+  void working.layerFor(null);
+  void working.layerFor("e-1");
+  void working.layerShown(null);
+  refresh(null);
+  refresh("c-1");
+  go([], {}, { replace: true });
+  go(["week"], { open: "true" }, { replace: false });
+  void count;
 }
 
 function checksComponents() {
@@ -171,6 +197,7 @@ describe("the public types", () => {
     expectTypeOf<"inbox">().toMatchTypeOf<AdminIconName>();
     expectTypeOf(checksTranslations).toBeFunction();
     expectTypeOf(checksInlineCatalog).toBeFunction();
+    expectTypeOf(checksSectionChoices).toBeFunction();
     expectTypeOf(checksComponents).toBeFunction();
   });
 });
