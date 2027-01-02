@@ -2,8 +2,8 @@
 // It must not change the address by itself in the meantime: scheduling a page that was never published goes to its
 // changeset, not back into the entry, and leaves the tab in the shared draft.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
-import { useLayoutEffect } from "react";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate, useParams } from "@tanstack/react-router";
+import { useEffect, useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REFRESH_MS } from "../src/editor/session.js";
 import { lazyPage } from "../src/lazyPage.js";
@@ -214,6 +214,27 @@ describe("a page that stays mounted while the next one loads", () => {
     await screen.findByTestId("slow");
     expect(router.state.location.pathname).toBe("/slow");
     expect(router.state.status).toBe("idle");
+  });
+
+  it.each(["/entries/$id", "/entries/$id/"])("lets a page at %s that stays mounted for the next one change its new address by itself", async (path) => {
+    function Entry() {
+      const autoNavigate = useAutoNavigate();
+      const { id } = useParams({ strict: false }) as { id: string };
+      useEffect(() => {
+        if (id === "b") void autoNavigate({ to: path, params: { id }, search: { mode: "edit" }, replace: true } as never);
+      }, [autoNavigate, id]);
+      return <h1>Entry {id}</h1>;
+    }
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const layoutRoute = createRoute({ getParentRoute: () => rootRoute, path: "/entries", component: () => <Outlet /> });
+    const entryRoute = createRoute({ getParentRoute: () => layoutRoute, path: path.replace("/entries", ""), component: Entry });
+    const router = createRouter({ routeTree: rootRoute.addChildren([layoutRoute.addChildren([entryRoute])]), history: createMemoryHistory({ initialEntries: ["/entries/a"] }), defaultPreload: false });
+    render(<RouterProvider router={router} />);
+    await screen.findByText("Entry a");
+    void router.navigate({ to: path, params: { id: "b" } } as never);
+    await screen.findByText("Entry b");
+    await waitFor(() => expect(router.state.location.search).toEqual({ mode: "edit" }));
+    expect(router.state.location.pathname.replace(/\/$/, "")).toBe("/entries/b");
   });
 
   it("lets a navigation the person made win over the pending one", async () => {
