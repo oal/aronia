@@ -66,13 +66,13 @@ return (
 - `FilterChoice` is `PanelChoice`. `NothingMatches` throws without its context. With nothing set it is `EmptyDocument`, else the admin's `NothingMatches` in a `div.card` (no card where `InCardContext` says so; export that).
 - A second mounted `ListPage` logs a `console.error` (counted in a layout effect).
 - `SectionHost.tsx`: with `kind="render"`, `SectionFailure` calls the shell's `panel.picked()`, and once the panel is closed focuses its heading if `focusIsFree()`. Or the failure is in an `inert` page under the panel.
-- `runtime.tsx` exports the three: in the admin's own build, they read `ShellContext` directly. Every panel has a Site tab (`components/FramePanel.tsx:77`).
+- `runtime.tsx` exports the three: in the admin's own build, they read `ShellContext` directly. The Site tab is always there (`components/FramePanel.tsx:77`).
 
 ### Behavior
 
 | State | What happens |
 |---|---|
-| From 1180 px | Filters are in the Site tab, under the way back to the site's pages. The page's button shows only while they don't. |
+| From 1180 px | Filters are in the Site tab, under the way back to the site's pages. The page's button shows while they don't. |
 | Below it, phone | The list first, with **Search and filter** (**Filters** without a search). It opens the panel with focus in the search, else on its heading. **Show list** or Enter closes it. |
 | Another tab, or the site's pages | The button has the number set. The assistant is never pushed away. |
 | Changes | The count is a `status` region. Clear filters focuses the list's name in the panel, the `h1` on the page. |
@@ -140,7 +140,7 @@ return newPage ? <Button onPress={() => void newPage({ heading: t("newFor", { te
 
 ## Statistics, and steps 3 and 4
 
-- `StatisticsPage` becomes `ListPage`, with period and sort as `SelectField`s. Sources has no `count`. To do is a `DocumentPage`. Statistics' two actions become the two functions.
+- `StatisticsPage` becomes `ListPage`, with period and sort as `SelectField`s. Sources has no `count`. To do is a `DocumentPage`. The two actions become the two functions.
 - Step 3: each place outside sections gets its own `CreateDialogs`. No signature changes.
 - Step 4 also needs `replace` on `SectionLink` (`pages/statistics/Pages.tsx:165`) and charts, both additions. Its buttons then hide from people who can't make the type, as the dialog says today.
 
