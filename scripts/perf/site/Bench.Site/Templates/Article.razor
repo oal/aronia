@@ -3,10 +3,10 @@
 
 <PageHead Title="@Entry.Heading" Description="@Entry.Summary" />
 <article>
-    <h1>@Entry.Heading</h1>
+    <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
     @if (Entry.Summary is not null)
     {
-        <p class="summary">@Entry.Summary</p>
+        <p class="summary" @attributes="Edit(a => a.Summary)">@Entry.Summary</p>
     }
     <p class="meta">
         <time datetime="@Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</time>
@@ -30,7 +30,7 @@
             }
         </ul>
     }
-    <div class="body">
+    <div class="body" @attributes="Edit(a => a.Body)">
         <RichTextView Value="Entry.Body" Field="@nameof(Bench.Model.Article.Body)" />
     </div>
     @if (Entry.Sections.Count > 0)

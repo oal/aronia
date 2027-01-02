@@ -6,14 +6,15 @@
 #   scripts/perf/release.sh 0.1.0-preview.17                   # the release to come: this checkout's HEAD, before it is published
 #   scripts/perf/release.sh 0.1.0-preview.4 0.1.0-preview.5    # releases that are out: their tags (v0.1.0-preview.4)
 #   scripts/perf/release.sh --try my-branch                    # any commit, against the latest release; nothing is saved in docs/
+#   scripts/perf/release.sh --try v0.1.0-preview.4 --local     # build and run a tag here, not on benchy
 #
-# Options: --profiles "small vps" (perf.sh's; small is left out for a release without SQLite), --rounds 3, --again (measure a release
-# that has results). Environment: BENCHY (the machine, as ssh takes it: 192.168.50.21), BENCHY_DIR (its folder there, aronia-perf),
-# RELEASE_SKIP_BUILD=1 reuses what an earlier run built for the same commit.
+# Options: --profiles "small vps vps-large" (perf.sh's; small is left out for a release without SQLite), --rounds 3, --again (measure a
+# release that has results), --local (run here instead of on benchy). Environment: BENCHY (the machine, as ssh takes it:
+# 192.168.50.21), BENCHY_DIR (its folder there, aronia-perf), RELEASE_SKIP_BUILD=1 reuses what an earlier run built for the same commit.
 #
 # Results go to docs/perf/releases/<version>/<profile>.json, and docs/perf/releases.md is written again; each is compared with the
-# release before it. Commit both. nuget.yml publishes no version without them. A release is measured by today's harness, in the
-# actions it has.
+# latest release of the same pinned site version and profile. Commit both. nuget.yml publishes no version without them. A release
+# is measured by today's harness and today's benchmark site, in the actions it has.
 #
 # Here it needs what building Aronia needs, and rsync; there Linux, docker the user may run, curl and a key for ssh. It puts Node and
 # the .NET runtime in its own folder there and changes nothing else. Exit code: 0 done, 1 an action failed, 2 it couldn't measure.
@@ -24,7 +25,7 @@ source "$ROOT/scripts/build-retry.sh"
 BENCHY="${BENCHY:-192.168.50.21}" DIR="${BENCHY_DIR:-aronia-perf}" NODE_VERSION=v26.7.0
 OUT="$ROOT/artifacts/perf/releases" ASPNET=mcr.microsoft.com/dotnet/aspnet:10.0 POSTGRES=docker.io/library/postgres:18
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
-PROFILES="small vps" ROUNDS=3 TRY="" AGAIN=0 VERSIONS=()
+PROFILES="small vps vps-large" ROUNDS=3 TRY="" AGAIN=0 LOCAL=0 VERSIONS=()
 stop() { echo "$*" >&2; exit 2; }
 while (($#)); do
   case "$1" in
@@ -32,6 +33,7 @@ while (($#)); do
     --rounds) ROUNDS="${2:?}"; shift ;;
     --try) TRY="${2:?}"; shift ;;
     --again) AGAIN=1 ;;
+    --local) LOCAL=1 ;;
     -*) stop "There is no option $1." ;;
     *) VERSIONS+=("${1#v}") ;;
   esac
@@ -92,13 +94,17 @@ build() { # <commit>
   mkdir -p "$built"
   git clone -q --shared --no-checkout "$ROOT" "$source"
   git -C "$source" checkout -q --detach "$commit"
+  # Today's benchmark site on the release's checkout, so one pinned site measures every release.
+  rm -rf "$source/scripts/perf/site"
+  mkdir -p "$source/scripts/perf/site"
+  rsync -a --exclude bin --exclude obj "$ROOT/scripts/perf/site/" "$source/scripts/perf/site/"
   (cd "$source" && pnpm install --frozen-lockfile --silent) || stop "pnpm install failed."
   publish "$ROOT" scripts/perf/probe "$built/probe"
   publish "$source" src/Aronia.Cli "$built/cli"
-  publish "$source" samples/Example.Cms "$built/bootstrap"
-  if [[ -d "$source/samples/Example.Razor" ]]; then publish "$source" samples/Example.Razor "$built/host"; else cp -r "$built/bootstrap" "$built/host"; fi
+  publish "$source" scripts/perf/site/Bench.Site "$built/host"
   echo "$commit" > "$built/commit"
-  [[ -d "$source/src/Aronia.Sqlite" ]] && touch "$built/sqlite"
+  # SQLite is in the published host when the release has it (Aronia.Sqlite.dll).
+  [[ -e "$built/host/Aronia.Sqlite.dll" ]] && touch "$built/sqlite"
   rm -rf "$source"
 }
 
@@ -109,22 +115,37 @@ measure() { # <name> <commit> <version or nothing> <1 for an earlier release>
     if [[ "$p" =~ ^(tiny|small) && ! -e "$OUT/built/sqlite" ]]; then echo "$name has no SQLite: without $p."; else profiles+=" $p"; fi
   done
   [[ -n "$profiles" ]] || { echo "$name has none of these profiles."; return 0; }
-  prepare
-  there "mkdir -p '$DIR/run/scripts' '$DIR/run/artifacts/perf'"
-  rsync -a --delete --exclude bin --exclude obj "$ROOT/scripts/perf" "$BENCHY:$DIR/run/scripts/"
-  rsync -a "$ROOT/scripts/build-retry.sh" "$BENCHY:$DIR/run/scripts/build-retry.sh"
-  rsync -a --delete "$OUT"/built/{host,bootstrap,cli,probe} "$BENCHY:$DIR/run/artifacts/perf/"
-  set="PERF_SKIP_BUILD=1 PERF_COMMIT=${commit:0:8} DOTNET_ROOT=\$HOME/$DIR/tools/dotnet PATH=\$HOME/$DIR/tools/$NODE_VERSION/bin:\$HOME/$DIR/tools/dotnet:\$PATH"
+  local run="$OUT/run"
+  if [[ "$LOCAL" == 1 ]]; then
+    rm -rf "$run"
+    mkdir -p "$run/scripts/perf" "$run/artifacts/perf"
+    rsync -a --delete --exclude bin --exclude obj "$ROOT/scripts/perf/" "$run/scripts/perf/"
+    cp "$ROOT/scripts/build-retry.sh" "$run/scripts/build-retry.sh"
+    for d in host cli probe; do cp -a "$OUT/built/$d" "$run/artifacts/perf/"; done
+  else
+    prepare
+    there "mkdir -p '$DIR/run/scripts' '$DIR/run/artifacts/perf'"
+    rsync -a --delete --exclude bin --exclude obj "$ROOT/scripts/perf" "$BENCHY:$DIR/run/scripts/"
+    rsync -a "$ROOT/scripts/build-retry.sh" "$BENCHY:$DIR/run/scripts/build-retry.sh"
+    rsync -a --delete "$OUT"/built/{host,cli,probe} "$BENCHY:$DIR/run/artifacts/perf/"
+  fi
+  set="PERF_SKIP_BUILD=1 PERF_COMMIT=${commit:0:8}"
+  if [[ "$LOCAL" == 0 ]]; then
+    set+=" DOTNET_ROOT=\$HOME/$DIR/tools/dotnet PATH=\$HOME/$DIR/tools/$NODE_VERSION/bin:\$HOME/$DIR/tools/dotnet:\$PATH"
+  fi
   [[ -z "$version" ]] || set+=" PERF_RELEASE=$version"
   [[ "$earlier" == 0 ]] || set+=" PERF_EARLIER=1"
-  [[ -e "$OUT/built/host/Example.Razor.dll" ]] || set+=" PERF_HEADLESS=1"
   rm -rf "${OUT:?}/results/$name"
   mkdir -p "$OUT/results/$name"
-  echo "Measuring $name (${commit:0:8}) on $BENCHY:$profiles, $ROUNDS round(s)"
-  there "cd '$DIR/run' && env $set scripts/perf/perf.sh run$profiles --rounds $ROUNDS" | tee "$OUT/results/$name/output.log" || status=$?
+  echo "Measuring $name (${commit:0:8}) on $([[ "$LOCAL" == 1 ]] && echo this machine || echo "$BENCHY"):$profiles, $ROUNDS round(s)"
+  if [[ "$LOCAL" == 1 ]]; then
+    (cd "$run" && env $set scripts/perf/perf.sh run$profiles --rounds "$ROUNDS") 2>&1 | tee "$OUT/results/$name/output.log" || status=$?
+  else
+    there "cd '$DIR/run' && env $set scripts/perf/perf.sh run$profiles --rounds $ROUNDS" | tee "$OUT/results/$name/output.log" || status=$?
+  fi
   work="$(tail -n 1 "$OUT/results/$name/output.log")"
-  [[ "$work" == */artifacts/perf/* ]] || stop "perf.sh ended early on $BENCHY."
-  rsync -a --exclude 'data-*' --exclude cli "$BENCHY:$work/" "$OUT/results/$name/"
+  [[ "$work" == */artifacts/perf/* ]] || stop "perf.sh ended early."
+  if [[ "$LOCAL" == 1 ]]; then rsync -a --exclude 'data-*' --exclude cli "$work/" "$OUT/results/$name/"; else rsync -a --exclude 'data-*' --exclude cli "$BENCHY:$work/" "$OUT/results/$name/"; fi
   return "$status"
 }
 

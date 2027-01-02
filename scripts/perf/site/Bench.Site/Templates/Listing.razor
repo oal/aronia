@@ -2,7 +2,7 @@
 
 <PageHead Title="@Entry.Heading" Description="@Entry.Intro" />
 <header>
-    <h1>@Entry.Heading</h1>
+    <h1 @attributes="Edit(l => l.Heading)">@Entry.Heading</h1>
     @if (Entry.Intro is not null)
     {
         <p class="summary">@Entry.Intro</p>
@@ -12,7 +12,7 @@
     @foreach (var article in _articles)
     {
         <li>
-            <a href="@UrlOf(article)">@article.Entry.Heading</a>
+            <a href="@UrlOf(article)" @attributes="Edit(article, a => a.Heading)">@article.Entry.Heading</a>
             @if (article.Entry.Summary is not null)
             {
                 <p>@article.Entry.Summary</p>

@@ -29,7 +29,7 @@ public sealed partial class AgentNotesTests
         ["GLOSSARY.md"] = 37,
         ["docs/adr/0017-one-query-engine-rest-and-graphql.md"] = 19,
         ["docs/adr/0022-event-consumers-read-in-transaction-order.md"] = 45,
-        ["docs/perf/actions.md"] = 25,
+        ["docs/perf/actions.md"] = 15,
         ["docs/perf/sqlite.md"] = 8,
         ["docs/perf/v1.md"] = 27,
         ["docs/spec/02-architecture.md"] = 76,
