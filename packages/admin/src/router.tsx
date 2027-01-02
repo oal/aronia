@@ -1,9 +1,12 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, retainSearchParams, useRouterState, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, parseSearchWith, redirect, retainSearchParams, stringifySearchWith, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
+import { parseExactly, searchAsText } from "./extensions/sections/search.js";
+import { SectionLoading } from "./extensions/sections/SectionLoading.js";
+import { sectionTitle } from "./components/sections.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readPreviewSearch, type PreviewSearch } from "./editor/preview/address.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
@@ -23,7 +26,7 @@ import { Section } from "./pages/content/Section.js";
 import { SitesOverview } from "./pages/content/SitesOverview.js";
 import { TypeList } from "./pages/content/TypeList.js";
 import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
-import { useSite, useWorkingIn } from "./app.js";
+import { useApp, useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
 import { Connections } from "./pages/Connections.js";
 import { Passkeys } from "./pages/Passkeys.js";
@@ -481,6 +484,36 @@ const events = createRoute({
 /** The sites as the host has them, for everybody: it asks for no permission. */
 const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: loads(() => <SiteSettings />, SiteSettings) });
 
+/** The section host loads when first opened (its own chunk), and its loading page has the section's title and focus. */
+const SectionPage = lazyPage(() => import("./extensions/sections/SectionHost.js").then((m) => ({ default: m.SectionPage })), SectionPending);
+
+/**
+ * One route for every section an admin extension adds (ADR 0047): `/$section/$`.
+ * The extension's name is the first segment, the rest of the address is its own path, and the admin's own routes win.
+ * It has no `preload`: the router would stay pending, and the shell would move the focus to the title only once the
+ * script is there, away from where the person had put it meanwhile.
+ */
+const extensionSection = createRoute({
+  getParentRoute: () => root,
+  path: "/$section/$",
+  pendingComponent: SectionPending,
+  component: Object.assign(() => {
+    const { section: name, _splat } = extensionSection.useParams();
+    const search = extensionSection.useSearch();
+    const text = useMemo(() => searchAsText(search), [search]);
+    return <SectionPage name={name} splat={_splat} search={text} />;
+  }, { warm: SectionPage.warm }),
+});
+
+/** The section's title while its script loads, from the address the route matched. */
+function SectionPending(): ReactNode {
+  const { section: name } = extensionSection.useParams();
+  const { config } = useApp();
+  const { lang } = useI18n();
+  const section = config.extensions.find((entry) => entry.name === name)?.section;
+  return section === undefined ? null : <SectionLoading title={sectionTitle(section, lang, name)} />;
+}
+
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsSection });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
@@ -506,13 +539,15 @@ const siteSettings = createRoute({
   },
 });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsIndex, form.addChildren([formInbox, formSpam, formRecipients])]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsIndex, form.addChildren([formInbox, formSpam, formRecipients])]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, extensionSection, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {
   return createRouter({
     routeTree,
     basepath: "/admin",
+    parseSearch: parseSearchWith(parseExactly),
+    stringifySearch: stringifySearchWith(JSON.stringify, parseExactly),
     ...(history ? { history } : {}),
     defaultPreload: false,
     defaultPendingComponent: EditorLoading,

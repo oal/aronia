@@ -5,6 +5,8 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Aronia.Hosting;
+using Aronia.Operations;
+using Aronia.Operations.Users;
 
 namespace Aronia.AspNetCore;
 
@@ -22,6 +24,8 @@ public sealed class AdminExtensionBuilder
     internal List<(Assembly Assembly, string Prefix)> Sources { get; } = [];
 
     internal List<string> Editors { get; } = [];
+
+    internal List<AdminSectionBuilder> Sections { get; } = [];
 
     /// <summary>
     /// Embeds a build output's files: the assembly's embedded resources whose logical name starts with <c>{prefix}/</c>.
@@ -42,6 +46,57 @@ public sealed class AdminExtensionBuilder
         Editors.Add(editor);
         return this;
     }
+
+    /// <summary>
+    /// Adds the section this extension puts in the admin at <c>/admin/{name}</c> (docs/spec/13-admin.md#extensions).
+    /// An extension has one section. Call <c>Title</c>, <c>Icon</c> and <c>ShownFor</c> on it.
+    /// </summary>
+    public AdminExtensionBuilder Section(Action<AdminSectionBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var section = new AdminSectionBuilder();
+        configure(section);
+        Sections.Add(section);
+        return this;
+    }
+}
+
+/// <summary>
+/// Declares one admin extension's section: its title in each UI language, its icon and the operations that show it.
+/// Checked at startup.
+/// </summary>
+public sealed class AdminSectionBuilder
+{
+    internal List<(string Language, string Text)> Titles { get; } = [];
+
+    internal string? IconName { get; set; }
+
+    internal List<string> Operations { get; } = [];
+
+    /// <summary>Sets the section's title in one UI language (<c>en</c>, <c>nb</c>, <c>da</c>, <c>sv</c>, <c>de</c> or <c>fr</c>). English is required.</summary>
+    public AdminSectionBuilder Title(string language, string text)
+    {
+        ArgumentNullException.ThrowIfNull(language);
+        ArgumentNullException.ThrowIfNull(text);
+        Titles.Add((language, text));
+        return this;
+    }
+
+    /// <summary>The admin's icon, by name, beside the section's name in the panel, Find and the loading page.</summary>
+    public AdminSectionBuilder Icon(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        IconName = name;
+        return this;
+    }
+
+    /// <summary>One or more operations; the section shows when the person may run any of them (<c>access.mine</c>).</summary>
+    public AdminSectionBuilder ShownFor(params string[] operations)
+    {
+        ArgumentNullException.ThrowIfNull(operations);
+        Operations.AddRange(operations);
+        return this;
+    }
 }
 
 /// <summary>The admin extension registrations, in the order <c>AddAdminExtension</c> was called.</summary>
@@ -52,7 +107,7 @@ internal sealed class AdminExtensionDeclarations
     public List<AdminExtensionBuilder> Extensions { get; } = [];
 
     /// <summary>Loads and checks the registrations once, shared by startup validation and the registry.</summary>
-    public (List<AdminExtension> Extensions, List<string> Failures) Load() => _loaded ??= AdminExtensionLoader.Load(Extensions);
+    public (List<AdminExtension> Extensions, List<string> Failures) Load(OperationCatalog catalog) => _loaded ??= AdminExtensionLoader.Load(Extensions, catalog);
 
     /// <summary>Finds or adds the host's declarations singleton, so AddAdminExtension works before or after AddAdmin.</summary>
     public static AdminExtensionDeclarations For(IServiceCollection services)
@@ -72,13 +127,13 @@ internal sealed class AdminExtensionValidationOptions
 {
 }
 
-/// <summary>Checks every registered admin extension's declaration, name, editors, files and <c>extension.json</c>.</summary>
-internal sealed class AdminExtensionRegistryValidator(AdminExtensionDeclarations declarations) : IValidateOptions<AdminExtensionValidationOptions>
+/// <summary>Checks every registered admin extension's declaration, name, editors, section, files and <c>extension.json</c>.</summary>
+internal sealed class AdminExtensionRegistryValidator(AdminExtensionDeclarations declarations, OperationCatalog catalog) : IValidateOptions<AdminExtensionValidationOptions>
 {
     public ValidateOptionsResult Validate(string? name, AdminExtensionValidationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var (_, failures) = declarations.Load();
+        var (_, failures) = declarations.Load(catalog);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }
@@ -102,14 +157,29 @@ public static class AdminExtensionBuilderExtensions
     }
 }
 
-/// <summary>One loaded admin extension: its manifest's API version, files and editors, and the files it serves.</summary>
+/// <summary>One loaded admin extension: its manifest's API version, files, editors and section, and the files it serves.</summary>
 internal sealed record AdminExtension(
     string Name,
     int Api,
     string Script,
     IReadOnlyList<string> Styles,
     IReadOnlyList<string> Editors,
+    AdminSection? Section,
     IReadOnlyDictionary<string, EmbeddedFile> Files);
+
+/// <summary>A section an admin extension adds: its icon, titles by UI language, and the operations that show it.</summary>
+internal sealed record AdminSection(string Icon, IReadOnlyDictionary<string, string> Titles, IReadOnlyList<string> Operations);
+
+/// <summary>The icon names an admin extension's section may use (the short list the public API offers).</summary>
+internal static class AdminSectionIcons
+{
+    public static readonly IReadOnlyList<string> Names =
+    [
+        "home", "inbox", "folder", "pencil", "trash", "restore", "menu", "filter", "close", "chevronDown",
+        "chevronUp", "chevronRight", "arrowLeft", "arrowRight", "check", "plus", "copy", "more", "history", "arrowUp",
+        "arrowDown", "upload", "alert", "clock", "info", "search", "external", "reload", "link", "globe",
+    ];
+}
 
 /// <summary>The root <c>extension.json</c> of an extension's build output.</summary>
 internal sealed class AdminExtensionManifest
@@ -132,11 +202,15 @@ internal sealed class AdminExtensionRegistry
 
     public const string ManifestFile = "extension.json";
 
+    /// <summary>The admin's own top-level addresses, which no extension's section may take (tests/fixtures/admin-sections/addresses.json).</summary>
+    public static readonly IReadOnlyList<string> ReservedNames =
+        ["assets", "changesets", "content", "entries", "forms", "people", "preview", "schema", "settings", "static", "statistics", "system"];
+
     private readonly Dictionary<string, AdminExtension> _byName;
 
-    public AdminExtensionRegistry(AdminExtensionDeclarations declarations)
+    public AdminExtensionRegistry(AdminExtensionDeclarations declarations, OperationCatalog catalog)
     {
-        var (extensions, failures) = declarations.Load();
+        var (extensions, failures) = declarations.Load(catalog);
         Extensions = extensions;
         Failures = failures;
         _byName = extensions.ToDictionary(e => e.Name, StringComparer.Ordinal);
@@ -171,7 +245,7 @@ internal sealed class AdminExtensionRegistry
 internal static class AdminExtensionLoader
 {
     /// <summary>Loads and checks every registration. Returns every failure, and the extensions that had none.</summary>
-    public static (List<AdminExtension> Extensions, List<string> Failures) Load(IReadOnlyList<AdminExtensionBuilder> declarations)
+    public static (List<AdminExtension> Extensions, List<string> Failures) Load(IReadOnlyList<AdminExtensionBuilder> declarations, OperationCatalog catalog)
     {
         var extensions = new List<AdminExtension>();
         var failures = new List<string>();
@@ -187,6 +261,10 @@ internal static class AdminExtensionLoader
             if (!names.Add(name))
             {
                 failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension().");
+                continue;
+            }
+            if (!TryReadSection(name, declaration.Sections, catalog, failures, out var section))
+            {
                 continue;
             }
             var valid = true;
@@ -300,9 +378,78 @@ internal static class AdminExtensionLoader
             var files = contents
                 .Where(file => file.Key != AdminExtensionRegistry.ManifestFile)
                 .ToDictionary(file => file.Key, file => EmbeddedFileLoader.Create(file.Key, file.Value), StringComparer.Ordinal);
-            extensions.Add(new AdminExtension(name, api, script, styles, editors, files));
+            extensions.Add(new AdminExtension(name, api, script, styles, editors, section, files));
         }
         return (extensions, failures);
+    }
+
+    /// <summary>Checks and reads one extension's section declaration. False when it has failures (which are added).</summary>
+    private static bool TryReadSection(string name, IReadOnlyList<AdminSectionBuilder> calls, OperationCatalog catalog, List<string> failures, out AdminSection? section)
+    {
+        section = null;
+        if (calls.Count == 0)
+        {
+            return true;
+        }
+        if (calls.Count > 1)
+        {
+            failures.Add($"The admin extension '{name}' calls Section() more than once. An extension has one section.");
+            return false;
+        }
+        if (AdminExtensionRegistry.ReservedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add($"The admin extension '{name}' has the name of one of the admin's own addresses. Choose another name for it.");
+            return false;
+        }
+        var declaration = calls[0];
+        var before = failures.Count;
+        var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (language, text) in declaration.Titles)
+        {
+            if (!UiLanguages.All.Contains(language))
+            {
+                failures.Add($"The admin extension '{name}' has a section title in '{language}', which isn't a UI language. Use one of {string.Join(", ", UiLanguages.All)}.");
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                failures.Add($"The admin extension '{name}' has an empty section title in '{language}'. Give it a title with Title(\"{language}\", \"...\").");
+                continue;
+            }
+            if (!titles.TryAdd(language, text))
+            {
+                failures.Add($"The admin extension '{name}' sets its section's '{language}' title twice. Set each language's title once.");
+            }
+        }
+        if (!titles.ContainsKey(UiLanguages.English))
+        {
+            failures.Add($"The admin extension '{name}' has a section without an English title. Call Title(\"en\", \"...\") on its Section().");
+        }
+        if (string.IsNullOrEmpty(declaration.IconName))
+        {
+            failures.Add($"The admin extension '{name}' has a section without an icon. Call Icon(\"...\") with one of: {string.Join(", ", AdminSectionIcons.Names)}.");
+        }
+        else if (!AdminSectionIcons.Names.Contains(declaration.IconName, StringComparer.Ordinal))
+        {
+            failures.Add($"The admin extension '{name}' names the section icon '{declaration.IconName}', which isn't one of the admin's icons. Use one of: {string.Join(", ", AdminSectionIcons.Names)}.");
+        }
+        if (declaration.Operations.Count == 0)
+        {
+            failures.Add($"The admin extension '{name}' has a section without an operation. Call ShownFor(\"...\") with at least one operation.");
+        }
+        foreach (var operation in declaration.Operations)
+        {
+            if (string.IsNullOrWhiteSpace(operation) || catalog.Find(operation) is null)
+            {
+                failures.Add($"The admin extension '{name}' names the section operation '{operation}', which the host doesn't have. Call ShownFor() with operations from the operation catalog.");
+            }
+        }
+        if (failures.Count != before)
+        {
+            return false;
+        }
+        section = new AdminSection(declaration.IconName!, titles, [.. declaration.Operations]);
+        return true;
     }
 
     /// <summary>The extension name pattern from docs/spec/13-admin.md#extensions: <c>[a-z][a-z0-9-]{0,63}</c>.</summary>

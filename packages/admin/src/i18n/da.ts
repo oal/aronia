@@ -47,6 +47,13 @@ export const da: Catalog = {
   "pageError.title": "Kunne ikke indlæse siden",
   "pageError.text": "CMS'et kan være blevet opdateret, siden du åbnede denne fane, eller det kan ikke nås lige nu. Genindlæs for at prøve igen.",
   "pageError.reload": "Genindlæs",
+  "section.failed.load.title": "Kunne ikke indlæse denne sektion",
+  "section.failed.load.text": "CMS'et kan være blevet opdateret, siden du åbnede denne fane, eller det kan ikke nås lige nu. Genindlæs for at prøve igen. Sig det til en administrator, hvis det ikke hjælper.",
+  "section.failed.render.title": "Denne sektion holdt op med at virke",
+  "section.failed.render.text": "Ændringer, du ikke havde gemt her, kan være gået tabt. Genindlæs for at åbne den igen. Hvis det bliver ved med at ske, så fortæl en administrator, hvad du var i gang med.",
+  "section.failed.unusable.title": "Denne sektion kan ikke åbnes",
+  "section.failed.version.text": "Den er lavet til en anden version af CMS'et, og det hjælper ikke at genindlæse. Bed en administrator om at opdatere den.",
+  "section.failed.missing.text": "Den er ikke sat rigtigt op, og det hjælper ikke at genindlæse. Sig det til en administrator.",
 
   // Fælles
   "common.loading": "Indlæser…",

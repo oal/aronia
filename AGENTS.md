@@ -94,6 +94,7 @@ Each of these has several implementations on purpose, held together by shared ca
 | Preview, images, head, rich text | `preview`, `images`, `seo`, `richtext` | npm packages, `Aronia.Razor` |
 | Text filters (`startsWith`, `containsText`) | `text-filter` | core, Postgres, SQLite |
 | What looks automated | `statistics/bots.json` | core, `client` |
+| Admin section names and icons | `admin-sections` | `Aronia.AspNetCore`, admin, `admin-extensions` |
 
 ## Build and test
 

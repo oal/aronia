@@ -42,7 +42,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
-Its foot, under every tab, has [Forms](#forms), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
+Its foot, under every tab, has [Forms](#forms), any [extension section](#extensions), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
 and the person's menu with [Settings](#settings) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.
@@ -55,8 +55,8 @@ and the person's menu with [Settings](#settings) and Sign out.
   forgotten, and the assistant is never pushed away.
 
 **The bar**, from the left: the button for the panel, the address as steps, the modes, the save state, the
-[Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button always shows how many reviews wait,
-and while the panel is closed also that the assistant waits.
+[Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button shows how many reviews wait,
+and that the assistant waits while the panel is closed.
 
 - **Its shape goes by the room there is, measured in the text's own size**, so larger text gets the smaller shape and parts never
   cover each other. A long title is cut with an ellipsis, never the action.
@@ -81,7 +81,7 @@ What needs the person now, and what they were doing. The sections come in this o
   end of the text ([Write mode](#write-mode)).
 - With nothing at all it says how to begin, with New content.
 
-`/admin` opens the site's first page that the person may read. Where there is none it is a plain welcome that says how to begin.
+`/admin` opens the site's first page that the person may read. Where there is none, a plain welcome says how to begin.
 
 ### Find
 
@@ -124,17 +124,17 @@ Most pages are scripts of their own, named by content. A tab opened before an up
 - **A page's script loads before the page changes**, warmed on pointer or focus: a fast one shows no loading state; a slow one after 200 ms.
 - **If the host now serves another build**, the tab reloads there once per build, so hosts with different builds never keep it reloading.
 - **Otherwise** the page's place says it couldn't load, with **Reload**, and the rest stays.
-- **It never reloads itself when that would take work with it**: while the assistant has a turn on its way or unsent text, or when the person has gone to another page. Leaving a form saves or asks before the next page loads.
+- **It never reloads when that would take work with it**: while the assistant has a turn on its way or unsent text, or when the person has gone to another page. Leaving a form saves or asks before the next page loads.
 - A part of a page in use never reloads it.
 
 ### The admin follows the chosen site
 
 With more than one site the **site switcher** offers **All sites** and each site, named by its label in the UI language, else its
 origin's host, else its id. The choice is per tab, and opening a page moves it to that page's site unless All sites was
-chosen. A new tab begins in the site the person used last on the device, else on All sites for someone who reaches several.
+chosen. A new tab begins in the site last used on the device, else All sites for someone who reaches several.
 
-- **A site's mark** is its favicon, read from the site's origin, else its letters on a tint picked from its id. The name is always beside it.
-- **Follow the choice:** Today, the Changesets list and Find, with the shared entries too. A site the person didn't choose leaves nothing out of them.
+- **A site's mark** is its favicon, read from the site's origin, else its letters on a tint picked from its id. The name is beside it.
+- **Follow the choice:** Today, the Changesets list and Find, with the shared entries too. A site not chosen leaves nothing out of them.
 - **New content** shows for anyone who may create something somewhere. Under All sites it asks which site.
 - **Across every site:** the media library, People, System and a changeset's page.
 - **One site always:** the page tree, a site's own types, its settings and its menus. Under All sites, Content is **Choose a site**, with a
@@ -270,7 +270,7 @@ site has no preview.
 A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens in Edit as **one document** instead of its page. It is for
 articles, guides and other entries that are mostly writing. The layout comes from the model alone
 ([ADR 0038](../adr/0038-write-mode-is-laid-out-from-the-model-alone.md)), and a new entry has its type's
-[starting content](03-content-model.md#starting-content) already in place.
+[starting content](03-content-model.md#starting-content) in place.
 
 - **Every field without a `Group` is a place in the flow**, in form order. The first place, if a text field, is the **title**, and the
   text field right after it the **subtitle**. Rich text is written in place, a component list built in place as blocks, an asset is
@@ -296,7 +296,7 @@ assets never use it, and a region of the page can't be edited in place for these
   fields whose `requiresPermission` the person lacks. Nothing read-only is marked as required.
 - **An invariant field** says that all languages share it. A change in any language's form changes it for every one.
 - **In a changeset**, the fields it changes are marked.
-- **A problem with a list item itself** shows on the item, folded or open.
+- **A problem with a list item** shows on the item, folded or open.
 - **Focus moves nothing.** A message or hint that shows when a field is entered or left has its room beforehand. Otherwise what a
   person presses below moves before the press ends.
 - **A key press draws only the row it changes.** An editor that reads another field's value must subscribe to it.
@@ -306,7 +306,7 @@ assets never use it, and a region of the page can't be edited in place for these
 
 | Kind | Editor |
 |---|---|
-| `text` | An input; a textarea with `[MultiLine]`, or when the value already holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
+| `text` | An input; a textarea with `[MultiLine]`, or when the value holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
 | `number`, `decimal` | A number input (`decimal` keeps its string) |
 | `boolean` | A toggle |
 | `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC. An unreadable value is said at the field |
@@ -361,10 +361,10 @@ An attribute a node lacked is left out at its default, so loading and saving cha
 
 **The tools** of the text with the caret stand in one strip right over the bar, wherever on the stage the text is.
 
-- **The strip's room is always there** in Edit and Translate, for a type with rich text one may write, so nothing moves as the caret comes and goes. Without a caret it says how to
+- **The strip's room is there** in Edit and Translate, for a type with rich text one may write, so nothing moves as the caret comes and goes. Without a caret it says how to
   begin; on a phone only with the tools.
 - **A field in a popover beside its region** has its tools in the strip too. **The drawer, a dialog and a phone's field drawer keep them in the field**, since they cover the strip or stand apart from it.
-- **Undo** is always in sight, at the end.
+- **Undo** is in sight, at the end.
 - **Same as on the site**, or **Changed**, is said beside the tools, compared with the published version as the person types. Nothing is said where it isn't known or there is no room: an entry never published, a
   field all languages share in a type with languages, a field over the page, a narrow window.
 
@@ -414,7 +414,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
   are held with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all; each can be
   tried again, changed or discarded.
 - **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form;
-  a notice says so. The browser keeps it till then. Once published, it goes there by itself and says the entry is live, with a link.
+  a notice says so. The browser keeps it till then. Once published, it goes there and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
 - **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run; history keeps it.
@@ -600,7 +600,7 @@ A field opens over the page with the form's own editor: a popover on the first s
 - **One at a time:** a press on another region switches to its field.
 - **One lease per picture:** every row showing it shares one lease, claims and notice; under an open surface only the surface holds it.
 - **Phone:** a tap opens a bottom drawer; nothing is edited in place. It takes the field's height, at most half the view, keeping the region in view above. It stands on the keyboard; the drawer takes focus, not its input, so the keyboard doesn't cover the page before it is seen. A tap beside every region leaves it open.
-- **Closing keeps the changes**, already drafted: Done, a press elsewhere on the page, a swipe down.
+- **Closing keeps the changes**, already drafted: Done, a press elsewhere, a swipe down.
 - **Undo changes** takes back what the person changed since opening, keeping what someone else wrote meanwhile.
 - **Escape** closes it when nothing changed; else it asks in place of the buttons: Keep changes, Undo changes or Continue editing. An Escape that closes something inside it doesn't count.
 - **What isn't finished** ("12x" in a number, an unadded tag) is no value, so it isn't saved. Every way out asks first, and so does another entry, language, layer or mode that would take the field away.
@@ -836,7 +836,7 @@ People, Statistics, System, the person's own settings and a schema plan's approv
 For actors with `users.manage`: who can sign in, a page for each person, and **Invite…**. Every rule (a role needing
 every permission it grants, the target-permissions rule) stays the core's ([09](09-security.md#effective-rights)). Roles
 themselves aren't edited here. With `tokens.manage` the section also has **Connected apps** (`/admin/people/connections`): everyone's
-connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and in Find with either permission, and opens on what the person may see.
+connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and Find with either permission, and opens on what the person may see.
 `roles.manage` alone sets roles through the API and the CLI, not here.
 
 `/admin/people` lists `users.list` 50 at a time with Show more, `?q=` searching the id, email or name and `?state=` filtering. Each row has the
@@ -859,13 +859,11 @@ login.example.com"; built-in roles by their names in the UI language), how they 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
 share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. Every refusal comes from the core and shows as it comes,
 as `ownUser` when an administrator removes their own roles.manage. The
-admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
-the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
+admin says what `ownUser` and `lastRoleManager` mean in its own words. How someone signs in and where a provider's role comes from name the provider by
 the name the core gives it (`signIn.providerNames`, `roles[].sourceName`: its configured display name, else its host).
 
-A link to share (`delivery: "link"`, for an invitation, an invitation sent again, or a recovery link) runs the dry
-run for its confirm token, then the call with it and a new idempotency key, and shows the link in the dialog, once: a
-read-only field with Copy (the field selected to copy by hand without the clipboard), that it works once and until
+A link to share (`delivery: "link"`, for an invitation, an invitation sent again, or a recovery link) shows in the dialog, once: a
+read-only field with Copy, that it works once and until
 when, and a warning that whoever opens it signs in as the person, so it goes only over a channel you trust. Closing
 says what was made. When sending by email fails with `emailUnavailable` (no email sender), the admin says so in its own
 words and switches the invitation to the link.
@@ -912,9 +910,7 @@ Shown when the actor holds any of `webhooks.manage`, `jobs.run`, `handlers.manag
 first of them. A page opened by hand without its permission says so. The forms show what the core's dry run answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
 
 - **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page with its newest
-  50 deliveries. The form runs
-  `webhooks.create` or `webhooks.update` as a dry run after each change and shows refusals under the
-  field their pointer names, else as a notice. The
+  50 deliveries. The form runs its dry run after each change and shows refusals under the field they name, else as a notice. The
   event picker groups `events.types` by first word, offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
   API) as checked boxes. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
   when written again (their names are listed). The secret shows
@@ -922,19 +918,14 @@ first of them. A page opened by hand without its permission says so. The forms s
   When the address moves to another server the core
   asks for the headers again ([10](10-platform.md#webhooks)), said by the field, where "Send no headers" drops them. Webhooks from
   configuration are read only. A disabled one says why; one whose creator can't read its documents warns ([10](10-platform.md#documents-in-deliveries-m18-b)).
-- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list, and a job's page with its runs. "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
-  it; a destructive job says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and no scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
+- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list, and a job's page with its runs. "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by the dry run, with the schema below; a destructive job says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and no scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
 - **Step-up for a destructive run is the core's rule, not the admin's** ([09](09-security.md#approvals)). A token without a session
-  (CLI, service, agent) isn't asked: `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
-  `sessionStorage` under a nonce, goes to the step-up page with `?resume=<nonce>`, and runs
-  it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
+  (CLI, service, agent) isn't asked: `allowDestructive` stays its confirmation. The admin keeps the job and its input as it keeps a dialog under [People](#people), and runs it once on the way back.
 - **Event handlers** (`/admin/system/handlers`): a card per handler with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
-  failure, the event it waits on with its error and next attempt (a wait for another operation, the failure's `reason`, is
-  worded as one), and its parked events (`handlers.failures` with
-  `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
-  moves past, and skips with its confirm token; Forget… (only for a handler no longer
-  declared) runs `handlers.forget`.
+  failure, the event it waits on with its error and next attempt (a wait for another operation is
+  worded as one), and its parked events, each with Replay, and Replay all. Skip… first shows the event it
+  moves past, from its dry run; Forget… is only for a handler no longer declared.
 - **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first. Its filters (type from `events.types`, actor, client,
   entry, changeset, a day to start from) are in the panel and the address, which has that day's start as `since`. An event is a row: what, who, when, links to its entry and changeset. A press opens its
   type's name, retention and payload. A type's label is `events.types`', but a changeset's says request, also in the event picker.
@@ -943,23 +934,20 @@ first of them. A page opened by hand without its permission says so. The forms s
   aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
   an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
   by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from host configuration, not content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
-  without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
-  aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
-  `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the form locale's origin host.
+  without an origin gets a warning naming the key to set. A site with a host per locale shows the same for each locale. The slug field's prefix shows the form locale's origin host.
 
 ## Forms
 
 Only with the [forms package](10-platform.md#forms).
 
-- **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
-- **The inbox** (`/admin/forms/{form}`) lists a form's submissions in all languages, newest first: the first summary answer in bold, the short time at right, the rest muted on one line. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on `handled: false`; a filter shows handled or all.
-- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one with **Undo**. Deleting runs its dry run, says how many and sends its token. A colleague's change says so.
-- **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
-- **Spam** has **Not spam**, which sends its email and event then.
-- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's editor. An empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
-- **Access** comes from `forms.list`'s `access`: `none` closes the inbox once and says the person sees the number but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads their languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
-- **Answers are strangers' text**: text only, never HTML, an address never a link, long text and lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
-- **Deleting a form** with submissions says how many there are (`forms.list`) and that they stay readable here until their time is out. Its page says recipients go after the last one, and a form restored after that needs them again.
+- **The list** (`/admin/forms`): a row per form with title, site when several, state, unhandled count, total, and spam only when nonzero, or only Deleted. Forms with unhandled items come first. A row opens the inbox; Edit form is second.
+- **The inbox** (`/admin/forms/{form}`): submissions in all languages, newest first; first answer bold, or "No text", short time at right, rest muted. Unhandled has a dot; handled names who handled it. Language shows only with several, deletion time only within three days. It opens on `handled: false`, with a filter for handled or all. The row opens it; the handle icon is its only action; Delete is inside.
+- **The opened submission**: previous, next, handle or unhandle, not spam, delete, labelled answers, and state, received, language, deletion and who handled it. Handling under the unhandled filter opens the next with **Undo**; deleting runs its dry run, says how many and sends its token. A colleague's change says so.
+- **A failed email** is marked quietly, with screen-reader text, and names each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`) with what to do, and that the submission is safe. **Not spam** sends its email and event.
+- **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
+- **Access** from `forms.list`'s `access`: `none` closes the inbox once, says the count is visible but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads its languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
+- **Answers are strangers' text**: never HTML or a link, lines wrap, and no answer goes in the address, storage, logs or the assistant's context.
+- **Deleting a form** with submissions says how many (`forms.list`) and that they stay readable until their time is out. Its page says recipients go after the last one, and a form restored after that needs them again.
 
 ## Statistics
 
@@ -990,7 +978,7 @@ The panel holds filters, period and sorting; the address has them and the opened
 
 ## Extensions
 
-An admin extension is a package's, or the host's own, script in the admin ([ADR 0047](../adr/0047-admin-extensions-run-in-the-admins-page.md)). Today it adds field editors.
+An admin extension is a package's, or the host's own, script in the admin ([ADR 0047](../adr/0047-admin-extensions-run-in-the-admins-page.md)). It adds field editors and, at most, one section of its own.
 
 - **The host registers it** with `cms.AddAdminExtension(name, …)`, which names its editors and where its built files are. Without `AddAdmin()` it does nothing.
   A name registered twice, or files that are missing or unreadable, stop the host at startup.
@@ -1001,6 +989,7 @@ An admin extension is a package's, or the host's own, script in the admin ([ADR 
 - **An editor holds no rules.** It gets the value, the core's problems with it and whether it is read-only, and gives back a whole value. Saving, claims,
   conflicts and Undo are the form's.
 - **It speaks the admin's language** with its own texts, English where it has no other.
+- **A section of its own** is at `/admin/{extension}`, declared in `.Section(...)` with a title per UI language (English required), an icon and operations (`ShownFor`); a bad or duplicate declaration, or an admin address as its name, stops the host at startup. It is in the panel's foot before Statistics, Find and the trail, only for those with one of its operations. Its component at `/$section/$` gets decoded `path` segments and `search` as text, with `SectionLink`, `useSectionNavigate` and `EntryLink`; unknown or hidden ones are not found. It has no fallback: while loading (max 10 seconds) its title is the focused heading, then the extension's unless focus moved; a missing script after an upgrade reloads once per build, else a failure page offers Reload; another API version gets one without it; a drawing or effect throw gets one and the admin goes on. The console has the reason. `useLeaveQuestion(unsaved, texts)` asks before leaving unsaved work and on tab close, not for search changes.
 
 ## Permissions in the admin
 
@@ -1028,7 +1017,7 @@ and approval decisions still come from dry runs.
 ### The model's labels
 
 - `[Display]` on types, fields, computed values and enum members gives the default labels (English by convention; a model written for one language may
-  use it). A group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. The other hints
+  use it). A group is named by its `Group` string, which is its label, and groups are ordered by where their first field is. The other hints
   for editing are in [04](04-schema.md#editor-and-query-metadata).
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
   `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field (a computed value's `{type}.{computed}` and `{type}.{computed}:description` use the same keys),
@@ -1070,7 +1059,7 @@ components, is `packages/admin/DESIGN.md`.
 - **The frame** is a light panel on the left and a dark bar along the foot of the window ([Structure](#structure)). The stage has no frame around the page. Forms and lists stand on
   white panels with hairline borders, never cards inside cards.
 - **Where edits go is a colour.** Working in any changeset gives the bar a teal edge and fills the switch, and teal marks what the changeset changes. The shared draft is neutral.
-- **Agents** are always named, with a spark beside the name. They get no colour of their own.
+- **Agents** are named, with a spark beside the name. They get no colour of their own.
 - **Attention** (a conflict to decide, a problem to fix) is amber, errors are red, and green is used sparingly. No state is told by colour alone.
 - **Type** is Figtree, bundled with the admin and its licence, for everything but code. No label is set in capitals.
 - **Light and dark** follow the system.
@@ -1100,6 +1089,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Later
 
-- **More for [extensions](#extensions)**: sections of their own, places in the entry panel, Today, Find and the delete dialog, and other origins in the content security policy.
+- **More for [extensions](#extensions)**: places in the entry panel, Today, Find and the delete dialog, and other origins in the content security policy.
 - More UI languages, cropping per preset, asset folders, and co-editing inside one formatted text (open question 1
   in [12](12-roadmap.md#open-questions)).

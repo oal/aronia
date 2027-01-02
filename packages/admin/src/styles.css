@@ -798,6 +798,13 @@ html:has(.bar) {
   width: 16px;
   height: 16px;
 }
+/* An extension names its own section: a long title is cut, or it takes the pages' room in the panel. */
+.panel-nav-foot .nav-link > span {
+  overflow: hidden;
+  max-width: 11rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Four sections fit on one line in both languages by their names alone. */
 .panel-nav-foot .nav-list:has(> :nth-child(4)) .icon {
   display: none;
@@ -3602,11 +3609,15 @@ table.list tbody tr:hover td {
     padding-block: 4px 6px;
   }
 }
-/* The places and the person on one line on the narrowest phones: the icons over their names. */
+/* The admin's own places and the person fit on one line on the narrowest phones: the icons over their names. An extension's take another line. */
 @media (max-width: 367px) {
   .panel-nav-foot .nav-list {
     flex-wrap: nowrap;
     justify-content: space-between;
+  }
+  .panel-nav-foot .nav-list:has(> :nth-child(5)) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
   .panel-nav-foot .nav-link {
     flex-direction: column;

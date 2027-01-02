@@ -21,10 +21,7 @@ import { Button as AdminButton, CheckboxField as AdminCheckboxField, Notice as A
 import { FieldProblems as AdminFieldProblems } from "../editor/FieldProblems.js";
 import { useI18n } from "../i18n/i18n.js";
 
-/** The version of the admin extension API this admin provides. */
-export const ADMIN_EXTENSIONS_API_VERSION = 1 as const;
-
-export type AdminExtensionsApiVersion = typeof ADMIN_EXTENSIONS_API_VERSION;
+export { ADMIN_EXTENSIONS_API_VERSION, type AdminExtensionsApiVersion } from "./version.js";
 
 /** Names an extension's default export; the admin checks its shape when it loads. */
 export function defineExtension<const E extends AdminExtension>(extension: E): E {
@@ -115,3 +112,6 @@ export function FieldProblems(props: FieldProblemsProps): ReactNode {
 export function Notice(props: NoticeProps): ReactNode {
   return <AdminNotice {...props} />;
 }
+
+// Sections: the public section runtime (packages/admin/src/extensions/sections/runtime.tsx).
+export { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "./sections/runtime.js";

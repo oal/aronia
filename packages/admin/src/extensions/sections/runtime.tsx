@@ -1,0 +1,98 @@
+// The section parts of the admin extension runtime (ADR 0047, docs/spec/13-admin.md#extensions): SectionLink,
+// useSectionNavigate, EntryLink and useLeaveQuestion. They live in their own file and are re-exported by
+// extensions/runtime.tsx.
+import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { Link, useBlocker } from "@tanstack/react-router";
+import type { EntryLinkProps, LeaveQuestionTexts, SectionLinkProps, SectionNavigate } from "@aronia-cms/admin-extensions";
+import { LeaveRequestContext, SectionNameContext, SectionNavigateContext } from "./context.js";
+import { searchFromText } from "./search.js";
+
+/**
+ * The path segments of a section address, as one splat: the segments are joined by `/` and the router encodes
+ * them. A segment that would leave the section (`.`, `..`, a slash or a backslash) is refused.
+ */
+export function sectionSplat(path: readonly string[] | undefined): string {
+  if (path === undefined || path.length === 0) return "";
+  return path
+    .map((segment) => {
+      if (segment === "." || segment === ".." || segment.includes("/") || segment.includes("\\")) {
+        throw new Error("A section path can't leave the extension's own section.");
+      }
+      return segment;
+    })
+    .join("/");
+}
+
+function useSectionName(caller: string): string {
+  const name = useContext(SectionNameContext);
+  if (name.length === 0) throw new Error(`${caller} can only be used inside an admin section.`);
+  return name;
+}
+
+/** A link to a path and search inside the extension's own section. */
+export function SectionLink({ path, search, children, ...rest }: SectionLinkProps): ReactNode {
+  const section = useSectionName("SectionLink");
+  return (
+    <Link to="/$section/$" params={{ section, _splat: sectionSplat(path) }} search={searchFromText(search) as never} {...rest}>
+      {children}
+    </Link>
+  );
+}
+
+/** Goes to a path and search inside the extension's own section. The target lives in the section host, so a caller may unmount. */
+export function useSectionNavigate(): SectionNavigate {
+  useSectionName("useSectionNavigate");
+  return useContext(SectionNavigateContext);
+}
+
+/** A link to an entry's page in the admin, in the shared draft or a changeset and in a language. */
+export function EntryLink({ id, locale, changeset, children, ...rest }: EntryLinkProps): ReactNode {
+  const search: Record<string, string> = {};
+  if (locale !== undefined) search["locale"] = locale;
+  if (changeset !== undefined) search["changeset"] = changeset;
+  return (
+    <Link to="/entries/$id" params={{ id }} search={search} {...rest}>
+      {children}
+    </Link>
+  );
+}
+
+/** Asks in the admin's dialog before unsaved work is left, and on closing the tab. A search change alone does not ask. */
+export function useLeaveQuestion(unsaved: boolean, texts: LeaveQuestionTexts): void {
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
+    enableBeforeUnload: false,
+    withResolver: true,
+  });
+  useEffect(() => {
+    if (!unsaved) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [unsaved]);
+  const { setRequest } = useContext(LeaveRequestContext);
+  const latestTexts = useRef(texts);
+  latestTexts.current = texts;
+  const blockerRef = useRef(blocker);
+  blockerRef.current = blocker;
+  const status = blocker.status;
+  useEffect(() => {
+    if (status !== "blocked") {
+      setRequest(null);
+      return;
+    }
+    setRequest({
+      texts: latestTexts.current,
+      stay: () => {
+        if (blockerRef.current.status === "blocked") blockerRef.current.reset?.();
+      },
+      leave: () => {
+        if (blockerRef.current.status === "blocked") blockerRef.current.proceed?.();
+      },
+    });
+    return () => setRequest(null);
+  }, [status, setRequest]);
+}

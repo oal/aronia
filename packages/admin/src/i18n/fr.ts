@@ -46,6 +46,13 @@ export const fr: Catalog = {
   "pageError.title": "Impossible de charger cette page",
   "pageError.text": "Le CMS a peut-être été mis à jour depuis l'ouverture de cet onglet, ou il est actuellement inaccessible. Rechargez pour réessayer.",
   "pageError.reload": "Recharger",
+  "section.failed.load.title": "Impossible de charger cette section",
+  "section.failed.load.text": "Le CMS a peut-être été mis à jour depuis l'ouverture de cet onglet, ou il est actuellement inaccessible. Rechargez pour réessayer. Si cela ne suffit pas, prévenez un administrateur.",
+  "section.failed.render.title": "Cette section a cessé de fonctionner",
+  "section.failed.render.text": "Les modifications que vous n'aviez pas enregistrées ici sont peut-être perdues. Rechargez pour la rouvrir. Si cela se reproduit, dites à un administrateur ce que vous faisiez.",
+  "section.failed.unusable.title": "Cette section ne peut pas être ouverte",
+  "section.failed.version.text": "Elle a été conçue pour une autre version du CMS, et recharger n'y changera rien. Demandez à un administrateur de la mettre à jour.",
+  "section.failed.missing.text": "Elle n'est pas configurée correctement, et recharger n'y changera rien. Prévenez un administrateur.",
 
   // Partagé
   "common.loading": "Chargement…",

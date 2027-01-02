@@ -1,0 +1,17 @@
+{
+  "description": "The admin's own top-level addresses under /admin, which no admin extension's section may take. AdminExtensionRegistry.ReservedNames (src/Aronia.AspNetCore/AdminExtensions.cs) and ADMIN_OWN_ADDRESSES (packages/admin/src/components/sections.ts) both run these; the tests check both lists against this file and the admin's list against router.tsx and its static files.",
+  "reserved": [
+    "assets",
+    "changesets",
+    "content",
+    "entries",
+    "forms",
+    "people",
+    "preview",
+    "schema",
+    "settings",
+    "static",
+    "statistics",
+    "system"
+  ]
+}

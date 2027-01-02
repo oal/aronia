@@ -26,10 +26,15 @@ extension is a script the host serves and the admin loads into its own page, wit
   put there on purpose.
 - **An extension adds no field kinds.** A custom editor edits a value of a kind the core knows, so storage, validation, the APIs, generated types and comparison work
   without the extension. Rich text, references, files and lists with keyed items keep their editors, which carry rules the core depends on.
+- **A section is at `/admin/{extension}`.** An extension declares one section in C# with its titles, icon and the operations that show it, and a section named as one of the admin's own addresses
+  is refused at startup. The admin serves it at one route, gives its component the rest of the address, and offers its own links and hooks for moving inside it.
 
 ## Consequences
 
 - An editor that is missing, fails to load, was built for another version or throws gives way to the built-in one. Content never depends on an extension.
+  A section has no built-in page to give way to: when it fails, the admin says so, and the content stays reachable through the API and the CLI.
+- The router, React Aria and React Query are never shared. The admin offers components and hooks of its own instead, so a package's dependencies
+  don't tie the admin's versions.
 - The content security policy stays `'self'`. An extension that needs another origin, such as a map's tiles, goes through an endpoint of the host until there is
   a setting for it, which the host's configuration and not the package will decide.
 - The API is experimental, and may break in any release, until one of Aronia's own packages has used it over several. `Aronia.Forms` is meant to be that package.

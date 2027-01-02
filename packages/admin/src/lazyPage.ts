@@ -131,7 +131,7 @@ export function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ def
 }
 
 /** Whether the host now serves another build than this tab runs, which this tab may load by itself for the page asked for. */
-async function upgraded(asked: string): Promise<boolean> {
+export async function upgraded(asked: string): Promise<boolean> {
   const build = document.querySelector('script[type="module"][src]')?.getAttribute("src");
   if (!build) return false;
   try {

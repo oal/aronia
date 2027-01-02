@@ -3738,7 +3738,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const a = await open();
   await openTree(a.page);
   const sections = [...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
-  if (sections.join("|") !== "Forms|Statistics|People|System") fail(`the panel's sections aren't Forms, Statistics, People, System: ${sections.join(", ")}`);
+  if (sections.join("|") !== "Forms|Opening hours|Statistics|People|System") fail(`the panel's sections aren't Forms, Opening hours, Statistics, People, System: ${sections.join(", ")}`);
   const also = (await a.page.getByTestId("also-on-site").locator(".nav-list").first().locator(".nav-link").allInnerTexts()).map((s) => s.trim());
   for (const name of ["Article", "Author", "Media", "Site settings"]) if (!also.includes(name)) fail(`Also on the site doesn't list ${name}: ${also.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
@@ -5701,7 +5701,7 @@ function flowKit({ browser, host, out, asDev, written }) {
   };
   const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference", touch = false, site = "main" } = {}) => {
     const size = viewport ? { viewport, deviceScaleFactor: 1, ...(touch ? { isMobile: true, hasTouch: true } : {}) } : VIEWPORTS[device];
-    const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: lang === "nb" ? "nb-NO" : "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
+    const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: { nb: "nb-NO", de: "de-DE" }[lang] ?? "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
     await watch(context, { site });
     if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
     const page = await context.newPage();
@@ -10285,6 +10285,8 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
  * A field with an extension's editor (samples/Example.OpeningHoursEditor: the opening hours of a page of its own): edited by
  * keyboard, copied to other days, saved and read again; the core's problem at its day; undone over the page; read-only;
  * loading without moving the form; the built-in editor when the script is missing or throws; Norwegian, dark, a phone.
+ * Then the extension's section at /admin/opening-hours: the panel, Find and the trail; two pages linked together and an
+ * address with search; its loading and failure pages in English and German, light and dark, on a desktop and at 320 px.
  */
 export async function extensionsFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -10469,6 +10471,221 @@ export async function extensionsFlow({ browser, host, storageState, out, dev }) 
   await e.context.close();
   await asDev("POST", `entries/${entry}/leases/release`, { locale: "en" });
   ok("the hours fit a phone, read in Norwegian and are plain text when someone else has the page");
+
+  // 8. The extension's own section at /admin/opening-hours: the panel, Find and the trail name it; its pages link to each other, and
+  // an address by hand gives the section the same search as its own link.
+  const s = await open({ storageState });
+  const heading = (page, name) => page.getByTestId("section-root").getByRole("heading", { level: 1, name }).waitFor({ timeout: 15_000 });
+  const headingFocused = (page, name) =>
+    until(async () => `the heading "${name}" isn't focused: ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`, () => page.evaluate((text) => document.activeElement?.tagName === "H1" && document.activeElement.textContent === text, name), 20);
+  await s.page.goto(`${host}/admin/opening-hours`);
+  await heading(s.page, "Opening hours");
+  await headingFocused(s.page, "Opening hours");
+  await s.page.getByTestId("breadcrumbs").getByText("Opening hours").waitFor({ timeout: 10_000 }).catch(async () => fail(`the trail doesn't name the section: ${await s.page.getByTestId("breadcrumbs").innerText()}`));
+  const foot = s.page.getByRole("navigation", { name: "More sections" });
+  await foot.getByRole("link", { name: "Opening hours" }).waitFor({ timeout: 10_000 });
+  const footNames = await foot.getByRole("link").evaluateAll((links) => links.map((link) => link.textContent?.trim() ?? ""));
+  const at = footNames.indexOf("Opening hours");
+  const statistics = footNames.indexOf("Statistics");
+  if (at === -1 || statistics === -1 || at > statistics) fail(`the extension's section isn't before Statistics in the panel's foot: ${footNames.join(", ")}`);
+  await s.page.getByRole("link", { name: "See the usual week" }).click();
+  await heading(s.page, "The usual week");
+  await headingFocused(s.page, "The usual week");
+  if (!s.page.url().endsWith("/admin/opening-hours/week")) fail(`the link to the week went to ${s.page.url()}`);
+  await s.page.getByRole("link", { name: "Show open days only" }).click();
+  await s.page.getByRole("link", { name: "Show all days" }).waitFor({ timeout: 5_000 });
+  if (!s.page.url().endsWith("/admin/opening-hours/week?open=true")) fail(`the link to the open days went to ${s.page.url()}`);
+  await s.page.goto(`${host}/admin/opening-hours/week?open=true`);
+  await heading(s.page, "The usual week");
+  if ((await s.page.locator("main dt").count()) !== 5) fail("an address with ?open=true doesn't show the five open days");
+  await s.page.goto(`${host}/admin/`);
+  await s.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  await s.page.keyboard.press("Control+k");
+  const palette = s.page.getByTestId("palette");
+  await palette.waitFor({ timeout: 10_000 });
+  const goTo = palette.getByRole("option", { name: "Go to Opening hours" });
+  await goTo.waitFor({ timeout: 15_000 }).catch(async () => fail(`Find doesn't offer the section: ${await palette.innerText()}`));
+  await goTo.click();
+  await heading(s.page, "Opening hours");
+  await check(s.page, s.errors, "the opening hours section from Find", { strict: true });
+  await s.context.close();
+  ok("the extension's section is in the panel, Find and the trail, its pages link to each other, and an address keeps its search");
+
+  // 9. The same looks for each: the title with the focus while the script is held, the extension's page with its heading in the same
+  // place, its second page, and the failure pages: a script that is missing, and a section that throws on a page of its own.
+  const phone = { width: 320, height: 640 };
+  const looks = [
+    { lang: "en", theme: "light", title: "Opening hours", week: "The usual week", reload: "Reload" },
+    { lang: "de", theme: "dark", title: "Öffnungszeiten", week: "Übliche Woche", reload: "Neu laden" },
+    { lang: "en", theme: "dark", viewport: phone, title: "Opening hours", week: "The usual week", reload: "Reload" },
+    { lang: "de", theme: "light", viewport: phone, title: "Öffnungszeiten", week: "Übliche Woche", reload: "Neu laden" },
+  ];
+  const throwing = 'export default { section: { component() { throw new Error("broken on purpose"); } } };';
+  for (const { title, week, reload, ...look } of looks) {
+    const name = `${look.lang}-${look.theme}-${look.viewport ? "phone" : "desktop"}`;
+    const v = await open({ storageState, ...look });
+    const picture = async (shot, errors = v.errors) => {
+      await axeCheck(v.page, `${shot} (${name})`, { strict: true });
+      await cspCheck(v.page, `${shot} (${name})`, errors);
+      await noSidewaysScroll(v.page, `${shot} (${name})`);
+      await shoot(v.page, `${shot}-${name}`);
+    };
+    let release = () => {};
+    const held = new Promise((resolve) => (release = resolve));
+    await v.page.route(script, async (route) => {
+      await held;
+      await route.continue();
+    });
+    // The section host is a chunk of its own too: while both are held, the section's title is the loading page.
+    let releaseHost = () => {};
+    const hostHeld = new Promise((resolve) => (releaseHost = resolve));
+    let askedHost = false;
+    await v.page.route("**/admin/static/SectionHost-*.js", async (route) => {
+      askedHost = true;
+      await hostHeld;
+      await route.continue();
+    });
+    await v.page.goto(`${host}/admin/opening-hours`);
+    await until("the section host chunk wasn't asked", () => askedHost);
+    const loading = v.page.getByTestId("section-loading");
+    await loading.locator(".loading").waitFor({ timeout: 15_000 });
+    await headingFocused(v.page, title);
+    await picture("section-loading");
+    const before = await loading.locator("h1").boundingBox();
+    releaseHost();
+    release();
+    await heading(v.page, title);
+    await headingFocused(v.page, title);
+    const after = await v.page.getByTestId("section-root").locator("h1").boundingBox();
+    if (before?.x !== after?.x || before?.y !== after?.y || before?.height !== after?.height) fail(`the heading moved when the section showed (${name}): ${JSON.stringify({ before, after })}`);
+    await quiet(v.page);
+    await picture("section");
+    if (look.viewport) {
+      await v.page.getByTestId("panel-toggle").click();
+      const person = await v.page.locator(".side-panel-foot .person-button").boundingBox();
+      for (const link of await v.page.locator(".panel-nav-foot .nav-link").all()) {
+        const box = await link.boundingBox();
+        if (box.x < 0 || box.x + box.width > person.x) fail(`"${await link.innerText()}" doesn't fit in the panel's foot (${name})`);
+      }
+      await picture("section-panel");
+      await v.page.getByTestId("panel-close").click();
+    }
+    await v.page.goto(`${host}/admin/opening-hours/week`);
+    await heading(v.page, week);
+    await quiet(v.page);
+    await picture("section-week");
+    await v.page.unroute(script);
+
+    for (const [kind, shot, path, answer] of [
+      ["load", "section-failed", "", { status: 404, contentType: "text/plain", body: "Not found" }],
+      ["render", "section-stopped", "/week", { status: 200, contentType: "text/javascript", body: throwing }],
+    ]) {
+      v.errors.length = 0;
+      await v.page.route(script, (route) => route.fulfill(answer));
+      await v.page.goto(`${host}/admin/opening-hours${path}`);
+      const failed = v.page.getByTestId("section-failed");
+      await failed.waitFor({ timeout: 20_000 });
+      if ((await failed.getAttribute("data-kind")) !== kind) fail(`the section failed as ${await failed.getAttribute("data-kind")}, not ${kind}`);
+      await headingFocused(v.page, title);
+      await failed.getByRole("button", { name: reload }).waitFor();
+      if ((await v.page.getByTestId("section-start").count()) !== (path === "" ? 0 : 1)) fail(`the way to the section's first page is wrong at "${path}"`);
+      const why = kind === "load" ? "Admin extension 'opening-hours'" : "broken on purpose";
+      if (!v.errors.some((error) => error.includes(why))) fail(`the console doesn't say why: ${v.errors.join(" | ")}`);
+      if ((await failed.innerText()).includes("broken on purpose")) fail("the failure page shows the technical reason");
+      await picture(shot, v.errors.filter((error) => !error.includes("opening-hours") && !error.includes("broken on purpose")));
+      await v.page.unroute(script);
+    }
+    await v.context.close();
+  }
+  ok("the section's title stays in its place from loading to its own page, and a failure says what to do, in English and German, light and dark, and at 320 px");
+
+  // 10. Staying in a section's leave question by keyboard keeps the focus on its link: 20 times with Escape and 20 with Enter.
+  const unsavedScript = `
+import { createElement as h, useState } from "react";
+import { defineExtension, SectionLink, useLeaveQuestion } from "@aronia-cms/admin-extensions";
+function Unsaved() {
+  const [dirty, setDirty] = useState(true);
+  useLeaveQuestion(dirty, { title: "Leave opening hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+  return h("div", null,
+    h("h1", null, "Unsaved opening hours"),
+    h("button", { type: "button", onClick: () => setDirty(false) }, "Save"),
+    h(SectionLink, { path: ["other"], className: "text-link", "data-testid": "unsaved-link" }, "Other page"),
+  );
+}
+export default defineExtension({ section: { component: Unsaved } });
+`;
+  const k = await open({ storageState });
+  await k.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: unsavedScript }));
+  await k.page.goto(`${host}/admin/opening-hours`);
+  await k.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Unsaved opening hours" }).waitFor({ timeout: 15_000 });
+  const unsavedLink = k.page.getByTestId("unsaved-link");
+  for (const key of ["Escape", "Enter"]) {
+    for (let i = 0; i < 20; i++) {
+      await unsavedLink.focus();
+      await k.page.keyboard.press("Enter");
+      const dialog = k.page.getByTestId("section-leave-dialog");
+      await dialog.waitFor({ timeout: 10_000 });
+      await until(`the stay button isn't focused (${key}, ${i + 1} of 20)`, () => k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "section-leave-stay"), 20);
+      await k.page.keyboard.press(key);
+      await dialog.waitFor({ state: "detached", timeout: 10_000 });
+      await until(
+        async () => `after staying with ${key} (${i + 1} of 20), the focus is on ${JSON.stringify(await k.page.evaluate(() => ({ testid: document.activeElement?.getAttribute("data-testid"), body: document.activeElement === document.body })))}`,
+        async () => k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "unsaved-link"),
+        20,
+      );
+    }
+  }
+  await k.context.close();
+  ok("staying in a section's leave question with Escape or Enter gives the focus back to its link, 20 times each");
+
+  // 11. At 320 px the panel's foot stays on one line in German and French without an extension, and wraps only with a fifth link.
+  const footLayout = async (page, label) => {
+    await page.locator(".panel-nav-foot .nav-list").waitFor({ timeout: 15_000 });
+    const layout = await page.locator(".panel-nav-foot .nav-list").evaluate((list) => {
+      const style = getComputedStyle(list);
+      return {
+        count: list.children.length,
+        wrap: style.flexWrap,
+        justify: style.justifyContent,
+        tops: [...list.children].map((item) => Math.round(item.getBoundingClientRect().top)),
+      };
+    });
+    const lines = new Set(layout.tops).size;
+    const expectedWrap = layout.count >= 5 ? "wrap" : "nowrap";
+    const expectedJustify = layout.count >= 5 ? ["flex-start", "flow-start"] : ["space-between"];
+    if (layout.wrap !== expectedWrap) fail(`${label}: ${layout.count} links have flex-wrap ${layout.wrap}, expected ${expectedWrap}`);
+    if (!expectedJustify.includes(layout.justify)) fail(`${label}: the foot has justify-content ${layout.justify}, expected ${expectedJustify.join(" or ")}`);
+    if (layout.count < 5 && lines !== 1) fail(`${label}: the foot takes ${lines} lines without a fifth link: ${layout.tops.join(", ")}`);
+    return layout;
+  };
+  for (const lang of ["de", "fr"]) {
+    const v = await open({ storageState, lang, viewport: phone });
+    await v.page.route(`${host}/admin/opening-hours`, async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const meta = /<meta name="aronia-config" content="([^"]*)" \/>/.exec(html);
+      if (meta === null) fail("the admin page has no aronia-config meta");
+      const decoded = meta[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+      const config = JSON.parse(decoded);
+      delete config.extensions;
+      const encoded = JSON.stringify(config).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      await route.fulfill({ response, body: html.replace(meta[0], `<meta name="aronia-config" content="${encoded}" />`) });
+    });
+    await v.page.goto(`${host}/admin/opening-hours`);
+    await v.page.getByTestId("panel-toggle").click();
+    const without = await footLayout(v.page, `${lang} at 320 px without an extension`);
+    if (without.count >= 5) fail(`${lang} at 320 px without an extension has ${without.count} links`);
+    await v.context.close();
+
+    const w = await open({ storageState, lang, viewport: phone });
+    await w.page.goto(`${host}/admin/opening-hours`);
+    await w.page.getByTestId("panel-toggle").click();
+    const withExtension = await footLayout(w.page, `${lang} at 320 px with an extension`);
+    if (withExtension.count < 5) fail(`${lang} at 320 px with an extension has only ${withExtension.count} links`);
+    await w.context.close();
+  }
+  ok("at 320 px the panel's foot is one line in German and French without an extension, and wraps with its fifth link");
+
   return written;
 }
 

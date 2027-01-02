@@ -92,6 +92,84 @@ public sealed class AdminExtensionsTests
     }
 
     [Fact]
+    public async Task The_page_config_names_a_sections_titles_icon_and_operations()
+    {
+        await using var host = await StartAsync(cms => cms
+            .AddAdminExtension("opening-hours", x => x
+                .Files(Files, "ext-ok")
+                .Section(s => s.Title("en", "Opening hours").Title("nb", "Åpningstider").Icon("clock").ShownFor("entries.find")))
+            .AddAdmin());
+        var config = await AdminConfigAsync(host);
+        var extension = config["extensions"]!["opening-hours"]!;
+        Assert.Equal(1, (int)extension["api"]!);
+        Assert.Equal("/admin/static/ext/opening-hours/", (string)extension["base"]!);
+        Assert.Equal("index-3f2a.js", (string)extension["script"]!);
+        Assert.Equal("index-9b1c.css", (string)extension["styles"]![0]!);
+        var section = extension["section"]!;
+        Assert.Equal("Opening hours", (string)section["titles"]!["en"]!);
+        Assert.Equal("Åpningstider", (string)section["titles"]!["nb"]!);
+        Assert.Equal("clock", (string)section["icon"]!);
+        Assert.Equal(["entries.find"], section["operations"]!.AsArray().Select(o => (string)o!));
+    }
+
+    [Fact]
+    public async Task Every_invalid_section_registration_is_refused_at_startup_naming_the_extension_and_what_to_do()
+    {
+        var message = await RefusedAsync(cms => cms
+            .AddAdminExtension("no-en-title", x => x.Files(Files, "ext-ok").Section(s => s.Title("nb", "Tittel").Icon("inbox").ShownFor("entries.find")))
+            .AddAdminExtension("empty-en-title", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", " ").Icon("inbox").ShownFor("entries.find")))
+            .AddAdminExtension("unknown-language", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Good").Title("xx", "Bad").Icon("inbox").ShownFor("entries.find")))
+            .AddAdminExtension("unknown-icon", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Good").Icon("no-such-icon").ShownFor("entries.find")))
+            .AddAdminExtension("no-icon", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Good").ShownFor("entries.find")))
+            .AddAdminExtension("no-operation", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Good").Icon("inbox")))
+            .AddAdminExtension("unknown-operation", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Good").Icon("inbox").ShownFor("no.such.operation")))
+            .AddAdminExtension("two-sections", x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "One").Icon("inbox").ShownFor("entries.find")).Section(s => s.Title("en", "Two").Icon("clock").ShownFor("entries.find"))));
+
+        Assert.StartsWith("Aronia can't start:", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'no-en-title' has a section without an English title", message, StringComparison.Ordinal);
+        Assert.Contains("Title(\"en\", \"...\")", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'empty-en-title' has an empty section title in 'en'", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'unknown-language' has a section title in 'xx', which isn't a UI language", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'unknown-icon' names the section icon 'no-such-icon', which isn't one of the admin's icons", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'no-icon' has a section without an icon", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'no-operation' has a section without an operation", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'unknown-operation' names the section operation 'no.such.operation', which the host doesn't have", message, StringComparison.Ordinal);
+        Assert.Contains("The admin extension 'two-sections' calls Section() more than once", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_admin_address_and_the_static_files_folder_are_reserved_section_names()
+    {
+        var fixture = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "admin-sections", "addresses.json"), Ct))!;
+        var reserved = fixture["reserved"]!.AsArray().Select(n => (string)n!).ToArray();
+        Assert.Equal(AdminExtensionRegistry.ReservedNames, reserved);
+        foreach (var name in reserved)
+        {
+            var message = await RefusedAsync(cms => cms.AddAdminExtension(name, x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Hours").Icon("inbox").ShownFor("entries.find"))));
+            Assert.Contains($"The admin extension '{name}' has the name of one of the admin's own addresses", message, StringComparison.Ordinal);
+            Assert.Contains("Choose another name", message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_reserved_name_is_allowed_for_an_extension_without_a_section()
+    {
+        await using var host = await StartAsync(cms => cms.AddAdminExtension("settings", x => x.Files(Files, "ext-ok").Editor("week")).AddAdmin());
+        var config = await AdminConfigAsync(host);
+        var extension = config["extensions"]!["settings"]!;
+        Assert.Equal("week", (string)extension["editors"]![0]!);
+        Assert.False(extension.AsObject().ContainsKey("section"));
+    }
+
+    [Fact]
+    public async Task Section_icon_names_match_the_shared_fixture()
+    {
+        var fixture = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "admin-sections", "icons.json"), Ct))!;
+        var icons = fixture["icons"]!.AsArray().Select(n => (string)n!).ToArray();
+        Assert.Equal(AdminSectionIcons.Names, icons);
+    }
+
+    [Fact]
     public async Task Extension_files_are_served_from_memory_with_the_admins_headers_brotli_etag_and_immutable_caching()
     {
         await using var host = await StartAsync(cms => cms.AddAdmin().AddAdminExtension("opening-hours", x => x.Files(Files, "ext-ok").Editor("week")));

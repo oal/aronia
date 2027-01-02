@@ -196,7 +196,7 @@ state is said in words, with colour as a second channel.
 
 **Key Characteristics:**
 - Few colours, one job each: violet acts, teal means "in a changeset", amber asks for attention.
-- Where edits go is always visible in the frame, never only in a banner.
+- Where edits go shows in the frame, never only a banner.
 - Agents are named, with a spark; they get no colour.
 - White panels with hairlines on a cool ground; never cards inside cards.
 - Figtree for everything but code; sentence case everywhere.
@@ -489,7 +489,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The assistant's mark** (`.waits-mark`): on its tab, and on the panel's button while the panel is closed. 18 px round and amber
   with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
-  `--on-accent` and 600; smaller and in one row in the foot.
+  `--on-accent` and 600; smaller and in one row in the foot, a long name cut.
 - **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis; the bar-end never shrinks.
 - **The drawer's tabs** are the panel's control; a problem count is an amber token.
 

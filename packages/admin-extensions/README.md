@@ -49,6 +49,32 @@ Style the rest with CSS modules and the admin's own custom properties, which fol
 
 Outside the admin, the package provides types and constants only: using a function throws an error saying it can only be used inside the Aronia admin.
 
+## Adding a section
+
+An extension may also declare one section in C# with `.Section(s => s.Title("en", "Opening hours").Icon("clock").ShownFor("entries.find"))` (English title required, plus the admin's icon and operations). It is served at `/admin/{extension}` and listed in the panel, Find and the trail for people who have one of its operations.
+
+```tsx
+import { defineExtension, SectionLink, useMessages, type SectionProps } from "@aronia-cms/admin-extensions";
+
+function HoursSection({ path, search }: SectionProps) {
+  const t = useMessages({ en: { weekdays: "See weekdays" }, nb: { weekdays: "Se ukedagene" } });
+  return (
+    <div>
+      <h1>Opening hours</h1>
+      <SectionLink path={["weekdays"]} search={{ day: "monday" }}>{t("weekdays")}</SectionLink>
+    </div>
+  );
+}
+
+export default defineExtension({
+  section: { component: HoursSection },
+});
+```
+
+`path` is the decoded path after the section's name (`["weekdays"]` at `/admin/opening-hours/weekdays`), and `search` has the address's values as text: `?page=2` gives `"2"`, and a key written twice gives a JSON list. `SectionLink` writes `"2"` as `?page=2`. `SectionLink` and `useSectionNavigate` move inside the same section; `EntryLink` opens an entry page, with an optional `locale` and `changeset`. `useLeaveQuestion(unsaved, texts)` asks in the admin's dialog before unsaved work is left, and on closing the tab; a search change alone does not ask.
+
+A section has no built-in page to fall back to. While its script loads (up to 10 seconds), the admin shows the section's title as the focused heading, then moves focus to the extension's `h1` unless the person moved it, so start every page with one. The admin styles it, and it stays in the same place when it is first in your page. A missing script after an upgrade reloads the admin once per build; otherwise the failure page says what happened and offers Reload. Another API version, or a script without a section, gets a failure page that says to ask an administrator. A throw while drawing or in an effect gets the failure page, and the rest of the admin stays usable. Another address in the section tries again. The technical reason is only in the browser's console. A throw in an event handler goes only to the console.
+
 ## Building with Vite
 
 ```ts
