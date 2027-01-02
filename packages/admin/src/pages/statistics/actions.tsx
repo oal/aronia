@@ -8,8 +8,8 @@ import { typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import type { Finding } from "../../model/statistics.js";
 import { useContentModel, useSiteLocale } from "../content/ContentLayout.js";
 import { NewEntryDialog } from "../content/NewEntry.js";
-import { contentGroups } from "../content/rules.js";
-import { RedirectDialog, redirectType } from "./RedirectDialog.js";
+import { RedirectDialog } from "../content/RedirectDialog.js";
+import { contentGroups, redirectType } from "../content/rules.js";
 
 /** An address to redirect: as it was asked for, in which locale (null when the address says it), and the closest page. */
 export interface MissingAddress {
@@ -55,7 +55,20 @@ export function useStatisticsActions(site: string | null): StatisticsActions {
             heading={t("stats.create.heading", { term: page.term })}
           />
         ) : null}
-        {redirect && model && site ? <RedirectDialog key={redirect.path} isOpen={redirect.open} onClose={() => setRedirect({ ...redirect, open: false })} model={model} site={site} address={redirect} /> : null}
+        {redirect && model && site ? (
+          <RedirectDialog
+            key={redirect.path}
+            isOpen={redirect.open}
+            onClose={() => setRedirect({ ...redirect, open: false })}
+            model={model}
+            site={site}
+            address={{
+              path: redirect.path,
+              locale: redirect.locale,
+              suggestion: redirect.suggestion ? { id: redirect.suggestion.id, type: redirect.suggestion.type, title: redirect.suggestion.title, note: t("stats.redirect.suggested") } : null,
+            }}
+          />
+        ) : null}
       </>
     ),
   };

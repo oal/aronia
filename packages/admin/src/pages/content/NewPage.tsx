@@ -20,7 +20,7 @@ import { TOP, treeStoreFor } from "./treeStore.js";
  * Any type the person may make here, what goes under the page on the stage first. `pagesOnly` leaves out what isn't a page. `open` is null where they can't make a
  * page, or no site is chosen; `dialog` is drawn wherever the caller is.
  */
-export function useNewPage(model: FormModel | null, site: string | null, onCreated: () => void, pagesOnly = false): { open: ((title?: string) => void) | null; dialog: ReactNode } {
+export function useNewPage(model: FormModel | null, site: string | null, onCreated: () => void, pagesOnly = false): { open: ((title?: string) => void) | null; dialog: ReactNode; isOpen: boolean } {
   const { t, lang } = useI18n();
   const { api } = useApp();
   const openId = useOpenEntry();
@@ -34,10 +34,10 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
   const [suggested, setSuggested] = useState<SuggestedParent | null>(null);
   const [title, setTitle] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
-  if (model === null || site === null) return { open: null, dialog: null };
+  if (model === null || site === null) return { open: null, dialog: null, isOpen: false };
   const { pages, entries } = newTypesFor(model, scope.site, (type) => mayCreate(access.data, scope.site, type));
   const types = pagesOnly ? pages : [...pages, ...entries];
-  if (!mayRun(access.data, "entries.create") || types.length === 0) return { open: null, dialog: null };
+  if (!mayRun(access.data, "entries.create") || types.length === 0) return { open: null, dialog: null, isOpen: false };
   /**
    * The page on the stage where the person may make something under it, else the page it is under, else a section of their own the tree has read,
    * else the site's one top page. None: the dialog's list begins with their own section.
@@ -55,6 +55,7 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
   // What is listed under the page first, then what goes under it, the other pages, and the rest.
   const order = (type: TypeDef) => (suggested !== null && mounted(suggested.id).includes(type) ? 0 : suggested !== null && canPlace(model, type.key, suggested.type) ? 1 : pages.includes(type) ? 2 : 3);
   return {
+    isOpen: creating,
     open: (named) => {
       setSuggested(suggest());
       setTitle(named);
@@ -95,9 +96,15 @@ function useSitesForNew(model: FormModel): readonly string[] {
 }
 
 /** The button; nothing for someone who can't make anything anywhere. `site` is null under All sites. */
-export function NewPage({ model, site, variant = "secondary", testId = "new-page", onPick }: { model: FormModel; site: string | null; variant?: "primary" | "secondary"; testId?: string; onPick: () => void }) {
+export function NewPage({ model, site, variant = "secondary", testId = "new-page", onPick, onOpenChange }: { model: FormModel; site: string | null; variant?: "primary" | "secondary"; testId?: string; onPick: () => void; onOpenChange?: (open: boolean) => void }) {
   const { t } = useI18n();
-  const { open, dialog } = useNewPage(model, site, onPick);
+  const { open, dialog, isOpen } = useNewPage(model, site, onPick);
+  // Whoever draws the button keeps it while its dialog is open.
+  useEffect(() => {
+    if (!isOpen) return;
+    onOpenChange?.(true);
+    return () => onOpenChange?.(false);
+  }, [isOpen, onOpenChange]);
   const sites = useSitesForNew(model);
   const [asking, setAsking] = useState(false);
   // Each press begins again.

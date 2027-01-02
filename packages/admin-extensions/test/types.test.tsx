@@ -8,7 +8,10 @@ import {
   DocumentPage,
   Drawer,
   EntryLink,
+  FilterChoice,
+  ListPage,
   Notice,
+  NothingMatches,
   SectionLink,
   SectionTabs,
   SelectField,
@@ -16,12 +19,24 @@ import {
   useChangeCount,
   useChosenSite,
   useMessages,
+  useNewEntry,
+  useNewRedirect,
   useRefreshAdmin,
   useSectionNavigate,
   useWorkingIn,
   type AdminIconName,
   type EditorProps,
+  type EmptyDocumentProps,
+  type FilterChoiceProps,
+  type ListFilters,
+  type ListPageProps,
+  type MadeEntry,
   type MessageCatalogs,
+  type NewEntryValues,
+  type NewRedirectValues,
+  type NothingMatchesProps,
+  type OpenNewEntry,
+  type OpenNewRedirect,
   type Translate,
 } from "../src/index.js";
 
@@ -95,6 +110,32 @@ function checksSectionChoices() {
   void count;
 }
 
+function checksCreateDialogs() {
+  const newPage: OpenNewEntry | null = useNewEntry("pages");
+  const newEntry: OpenNewEntry | null = useNewEntry(["article", "eventPage"]);
+  const newRedirect: OpenNewRedirect | null = useNewRedirect();
+  const pageValues: NewEntryValues = { heading: "New page", title: "Hours", locale: "en" };
+  const redirectValues: NewRedirectValues = {
+    path: "/hours",
+    locale: null,
+    suggestion: { id: "e-1", type: "landingPage", title: "Opening hours", note: "Closest page preselected." },
+  };
+  const made: Promise<MadeEntry | null> = newPage!({ heading: "New page" });
+  const fromRedirect: Promise<MadeEntry | null> = newRedirect!({ path: "/hours" });
+  void newEntry;
+  void made;
+  void fromRedirect;
+  void pageValues;
+  void redirectValues;
+  // @ts-expect-error a heading is required
+  void newPage!({});
+  // @ts-expect-error a redirect needs its path
+  void newRedirect!({});
+  const entry = null as unknown as MadeEntry;
+  // @ts-expect-error a MadeEntry is read-only
+  entry.id = "e-1";
+}
+
 function checksComponents() {
   return (
     <>
@@ -138,6 +179,29 @@ function checksComponents() {
       <DocumentPage title="Forms" trail={[{ label: "Start" }]} description="All forms" badge={<Badge>Draft</Badge>} mainAction={<Button>New</Button>}>
         <p>Body</p>
       </DocumentPage>
+      <ListPage
+        title="Branches"
+        description="Where we are"
+        filters={{
+          active: 1,
+          onClear: () => undefined,
+          count: { shown: 12, more: true },
+          search: { label: "Search", value: "central", onChange: (value) => void value },
+          children: (
+            <FilterChoice
+              label="Show"
+              value="open"
+              onChange={(value) => void value}
+              options={[
+                { id: "all", label: "All" },
+                { id: "open", label: "Open", count: 3 },
+              ]}
+            />
+          ),
+        }}
+      >
+        <NothingMatches icon="search" title="No branches match" />
+      </ListPage>
       <Dialog title="Delete?" onClose={() => undefined} role="alertdialog" testId="delete">
         <p>It goes away.</p>
       </Dialog>
@@ -184,6 +248,19 @@ function checksComponents() {
   );
 }
 
+function checksLists(): void {
+  ListPage({ title: "Branches", filters: { active: 0, onClear: () => undefined } });
+  FilterChoice({ label: "Show", value: "all", options: [], onChange: () => undefined });
+  NothingMatches({ icon: "search", title: "Nothing" });
+  const bad: ListFilters = {
+    active: 0,
+    onClear: () => undefined,
+    // @ts-expect-error count has numbers
+    count: { shown: "many" },
+  };
+  void bad;
+}
+
 describe("the public types", () => {
   it("types an editor's value and SelectField with the field's own value type", () => {
     expectTypeOf(SizeEditor).toBeFunction();
@@ -198,6 +275,15 @@ describe("the public types", () => {
     expectTypeOf(checksTranslations).toBeFunction();
     expectTypeOf(checksInlineCatalog).toBeFunction();
     expectTypeOf(checksSectionChoices).toBeFunction();
+    expectTypeOf(checksCreateDialogs).toBeFunction();
     expectTypeOf(checksComponents).toBeFunction();
+  });
+
+  it("types a list's filter choice, search and empty state", () => {
+    expectTypeOf<ListPageProps["filters"]>().toEqualTypeOf<ListFilters>();
+    expectTypeOf<ListFilters["count"]>().toEqualTypeOf<{ shown: number; more?: boolean | undefined } | null | undefined>();
+    expectTypeOf<FilterChoiceProps<"all" | "open">["options"]>().toEqualTypeOf<readonly { id: "all" | "open"; label: string; count?: number | undefined }[]>();
+    expectTypeOf<NothingMatchesProps>().toEqualTypeOf<Pick<EmptyDocumentProps, "icon" | "title">>();
+    expectTypeOf(checksLists).toBeFunction();
   });
 });

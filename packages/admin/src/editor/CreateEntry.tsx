@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Label, Radio, RadioGroup } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
+import type { MadeEntry } from "@aronia-cms/admin-extensions";
 import { mayRun, useAccess, useAccessIn, useApp, useSite } from "../app.js";
 import { describeAdding } from "../api.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -235,10 +236,13 @@ export function CreateStep({
   reference,
   languages,
   onBusy,
+  onMade,
 }: {
   types: readonly TypeDef[];
   /** `changeset`: where it was made, and the languages that couldn't be added after it. */
   onCreated: (entry: Entry, type: TypeDef, changeset: string | null, missingLanguages: readonly string[]) => void;
+  /** Told as entries.create answers, before the entry is read. */
+  onMade?: ((made: MadeEntry) => void) | undefined;
   onBack: () => void;
   /** Where to create when no form is open. */
   scope?: CreateScope | undefined;
@@ -274,6 +278,7 @@ export function CreateStep({
   const [pickedSite, setPickedSite] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const submitButton = useRef<HTMLButtonElement | null>(null);
   /** The entry made, once entries.create answered (a failed read after it doesn't make another). */
   const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef; changeset: string | null; missingLanguages: readonly string[] } | null>(null);
   const attempt = useRef<{ key: string; input: string } | null>(null);
@@ -355,6 +360,13 @@ export function CreateStep({
   useEffect(() => {
     setParent(beginWith.current);
   }, [typeKey, entrySite]);
+  // Enter in a field that is disabled once the entry exists drops the focus to the body. When the error shows and the
+  // focus is gone, give it to Create, so the error is where the person is and Escape still closes the dialog.
+  useEffect(() => {
+    if (error === null) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active.matches(":disabled, :disabled *")) submitButton.current?.focus();
+  }, [error]);
   if (!type || !target?.offered) return <p className="muted">{t("picker.create.noTypes")}</p>;
   const needsParent = type.tree && parent === null;
   const locked = made !== null;
@@ -400,6 +412,7 @@ export function CreateStep({
         created = { id: answer.entry.id, locale: answer.entry.locale, type, changeset, missingLanguages };
         setMade(created);
         noteCreated(created.id);
+        onMade?.({ id: created.id, type: created.type.key, locale: created.locale, changeset: created.changeset });
       }
       // The form reads the entry as the editor would (its draft in the layer, with leases and conflicts).
       const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: created.changeset });
@@ -489,7 +502,7 @@ export function CreateStep({
       {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
       <div className="dialog-actions">
         {locked ? null : <Button onPress={onBack} isDisabled={busy}>{t("picker.create.back")}</Button>}
-        <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid || needsLanguage))}>
+        <Button ref={submitButton} type="submit" variant="primary" isPending={busy} isDisabled={!locked && (needsParent || slugInvalid || needsLanguage)}>
           {locked ? t("picker.create.openMade") : t("picker.create.confirm")}
         </Button>
       </div>

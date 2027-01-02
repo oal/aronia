@@ -14,9 +14,9 @@ import { Badge, Button, Panel } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { DEFAULT_DAYS, readMissingSearch, readPeriod, readSearchesSearch, SEARCH_FILTERS, type Days, type MissingSearch, type PeriodSearch, type SearchesSearch, type SearchFilter, type SearchRow } from "../../model/statistics.js";
+import { useOtherLanguage } from "../content/ContentLayout.js";
 import { useListCount } from "../content/EntryList.js";
 import { useStatisticsActions } from "./actions.js";
-import { useOtherLanguage } from "./Finding.js";
 import { Change, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
 import { StatisticsPage } from "./StatisticsPage.js";
 

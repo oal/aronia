@@ -57,6 +57,10 @@ export async function fromMenu(button: string, item: string | RegExp): Promise<v
  */
 export async function axeViolations(): Promise<string[]> {
   // A preview iframe's site is checked in its own browser run (it loads no page here).
+  // React Aria keeps a pending button's announcement for 7 seconds, also after the button is gone. Leave out only those
+  // whose button is gone.
+  for (const said of document.querySelectorAll('[data-live-announcer] [role="img"][aria-labelledby]'))
+    if (!said.getAttribute("aria-labelledby")!.split(" ").some((id) => document.getElementById(id))) said.remove();
   const results = await axe.run(document.body, {
     iframes: false,
     rules: { "color-contrast": { enabled: false } },

@@ -851,6 +851,67 @@ describe("a type's list", () => {
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" }).value).toBe(""));
   });
 
+  const listHost = () => host((call) => (pathOf(call) === `${BASE}/entries` && call.method === "GET" ? { status: 200, body: { items: authors(2), next: null } } : undefined));
+
+  it("drops a pending search when Clear filters is pressed at once, and empties the box", async () => {
+    const { router } = renderAt("/admin/content/types/author?status=changed", listHost());
+    await screen.findByTestId("type-list");
+    const searchbox = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" });
+    fireEvent.change(searchbox, { target: { value: "cen" } });
+    const panel = within(screen.getByTestId("list-panel"));
+    fireEvent.click(panel.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(router.state.location.search).toEqual({});
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" }).value).toBe("");
+  });
+
+  it("drops a pending search when Clear filters on the empty list is pressed at once, and empties the box", async () => {
+    const emptyHost = () =>
+      host((call) => {
+        if (pathOf(call) !== `${BASE}/entries` || call.method !== "GET") return undefined;
+        const status = url(call).searchParams.get("status");
+        return { status: 200, body: { items: status === "changed" ? [] : authors(2), next: null } };
+      });
+    const { router } = renderAt("/admin/content/types/author?status=changed", emptyHost());
+    const main = within(await screen.findByRole("main"));
+    await main.findByText("No matches for these filters.");
+    const searchbox = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" });
+    fireEvent.change(searchbox, { target: { value: "cen" } });
+    fireEvent.click(main.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(router.state.location.search).toEqual({});
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" }).value).toBe("");
+  });
+
+  it("keeps a filter pressed while the search is pending", async () => {
+    const { router } = renderAt("/admin/content/types/author", listHost());
+    await screen.findByTestId("type-list");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search list" }), { target: { value: "cen" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Changed" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ status: "changed", q: "cen" }));
+  });
+
+  it("gives no stray write when another page is opened while the search is pending", async () => {
+    const { router } = renderAt("/admin/content/types/author", listHost());
+    await screen.findByTestId("type-list");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search list" }), { target: { value: "cen" } });
+    await act(async () => {
+      await router.navigate({ to: "/settings" });
+    });
+    await screen.findByRole("heading", { level: 1, name: "General" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.search).toEqual({});
+  });
+
   it("has its filters in the panel, with the site's pages one press away and back", async () => {
     renderAt("/admin/content/types/author?status=changed&mine=1", host(() => undefined));
     const filters = await screen.findByTestId("list-panel");

@@ -111,7 +111,7 @@ export function SiteName({ site }: SiteNameProps): ReactNode {
 }
 
 /** Whether what is drawn here is in a part's card already. */
-const InCardContext = createContext(false);
+export const InCardContext = createContext(false);
 
 /** The name of the extension's section shown now, which a section's page is drawn in. */
 function useSection(): string {

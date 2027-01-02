@@ -384,6 +384,10 @@ async function axeCheck(page, label, { strict = false, frames = false } = {}) {
   for (const target of frames ? page.frames() : [page]) {
     const results = await target.evaluate(async (source) => {
       if (!window.axe) (0, eval)(source);
+      // React Aria keeps a pending button's announcement for 7 seconds, also after the button is gone. Leave out only those
+      // whose button is gone.
+      for (const said of document.querySelectorAll('[data-live-announcer] [role="img"][aria-labelledby]'))
+        if (!said.getAttribute("aria-labelledby").split(" ").some((id) => document.getElementById(id))) said.remove();
       const run = await window.axe.run(document, { iframes: false, resultTypes: ["violations"], rules: { "target-size": { enabled: true } } });
       return run.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
     }, axeSource());
@@ -10800,6 +10804,332 @@ export default defineExtension({ section: { component: Changes } });
   await until(`the change count stayed at ${before} after an entry was published`, async () => Number(await changeCount.textContent()) > before, 50);
   await count.context.close();
   ok("publishing an entry raises the change count in an open section");
+
+  // 13. An extension's list page: filters and search in the panel, kept in the address across a reload and Back.
+  // Pictures at 1440, at 1024 with the panel open, at 390 and in Norwegian, dark.
+  const listScript = `
+import { createElement as h } from "react";
+import { defineExtension, FilterChoice, ListPage, NothingMatches, useMessages, useSectionNavigate } from "@aronia-cms/admin-extensions";
+
+const messages = {
+  en: {
+    title: "Opening hours",
+    description: "Where and when the library is open.",
+    search: "Search",
+    show: "Show",
+    all: "All branches",
+    open: "Open today",
+    closed: "Closed today",
+    branch: "Branch",
+    today: "Today",
+    openNow: "Open today",
+    closedNow: "Closed today",
+    empty: "No branches match",
+    central: "Central library",
+    harbor: "Harbor branch",
+    uphill: "Uphill branch",
+    west: "West branch",
+  },
+  nb: {
+    title: "Åpningstider",
+    description: "Hvor og når biblioteket er åpent.",
+    search: "Søk",
+    show: "Vis",
+    all: "Alle avdelinger",
+    open: "Åpent i dag",
+    closed: "Stengt i dag",
+    branch: "Avdeling",
+    today: "I dag",
+    openNow: "Åpent i dag",
+    closedNow: "Stengt i dag",
+    empty: "Ingen avdelinger passer",
+    central: "Hovedbiblioteket",
+    harbor: "Havneavdelingen",
+    uphill: "Bakkegården",
+    west: "Vestbyen",
+  },
+};
+
+const branches = [
+  { id: "central", name: "central", open: true },
+  { id: "harbor", name: "harbor", open: true },
+  { id: "uphill", name: "uphill", open: false },
+  { id: "west", name: "west", open: false },
+];
+
+function LibraryHours({ search }) {
+  const t = useMessages(messages);
+  const go = useSectionNavigate();
+  const q = search.q || "";
+  const show = search.show === "open" || search.show === "closed" ? search.show : "all";
+  const rows = branches.filter((branch) => (show === "all" || (show === "open") === branch.open) && t(branch.name).toLowerCase().includes(q.trim().toLowerCase()));
+  const write = (nextQ, nextShow) => go([], { ...(nextQ ? { q: nextQ } : {}), ...(nextShow === "all" ? {} : { show: nextShow }) }, { replace: true });
+  const active = show === "all" ? 0 : 1;
+  const body = rows.length === 0
+    ? h(NothingMatches, { icon: "search", title: t("empty") })
+    : h("div", { className: "table-card" },
+        h("table", { className: "list", "aria-label": t("title") },
+          h("thead", null,
+            h("tr", null,
+              h("th", { scope: "col" }, t("branch")),
+              h("th", { scope: "col" }, t("today")))),
+          h("tbody", null,
+            rows.map((branch) => h("tr", { key: branch.id },
+              h("td", null, t(branch.name)),
+              h("td", null, branch.open ? t("openNow") : t("closedNow")))))));
+  return h(ListPage, {
+    title: t("title"),
+    description: t("description"),
+    filters: {
+      active,
+      onClear: () => write("", "all"),
+      count: { shown: rows.length },
+      search: { label: t("search"), value: q, onChange: (next) => write(next, show), testId: "branch-search" },
+      children: h(FilterChoice, {
+        label: t("show"),
+        value: show,
+        onChange: (next) => write(q, next),
+        options: [
+          { id: "all", label: t("all"), count: branches.length },
+          { id: "open", label: t("open"), count: branches.filter((branch) => branch.open).length },
+          { id: "closed", label: t("closed"), count: branches.filter((branch) => !branch.open).length },
+        ],
+      }),
+    },
+  }, body);
+}
+
+export default defineExtension({ section: { component: LibraryHours } });
+`;
+  const serveList = (v) => v.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: listScript }));
+  const listHeading = (v, name = "Opening hours") => v.page.getByTestId("section-root").getByRole("heading", { level: 1, name }).waitFor({ timeout: 15_000 });
+  const list = await open({ storageState });
+  await serveList(list);
+  await list.page.goto(`${host}/admin/`);
+  await list.page.waitForURL((url) => url.pathname !== "/admin/", { timeout: 15_000 });
+  await list.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  const listFrom = list.page.url();
+  await list.page.getByRole("navigation", { name: "More sections" }).getByRole("link", { name: "Opening hours" }).click();
+  await listHeading(list);
+  const listPanel = list.page.getByTestId("list-panel");
+  await listPanel.getByRole("heading", { level: 2, name: "Opening hours" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the list's filters aren't in the panel: ${await list.page.locator("#panel").innerText()}`));
+  if ((await listPanel.getByTestId("list-count").textContent()) !== "4 items") fail(`the list count is ${await listPanel.getByTestId("list-count").textContent()}`);
+  const listSteps = await list.page.evaluate(() => history.length);
+  await listPanel.locator("label.nav-link", { hasText: "Closed today" }).click();
+  await until(async () => `the address isn't show=closed: ${list.page.url()}`, async () => new URL(list.page.url()).searchParams.get("show") === "closed");
+  if ((await list.page.evaluate(() => history.length)) !== listSteps) fail("choosing a filter added a step to history");
+  await listPanel.getByText("1 active filter").waitFor({ timeout: 5_000 });
+  if ((await listPanel.getByTestId("list-count").textContent()) !== "2 items") fail(`the closed list has ${await listPanel.getByTestId("list-count").textContent()}`);
+  await listPanel.getByRole("searchbox", { name: "Search" }).fill("uphill");
+  await until(async () => `the address has no q=uphill: ${list.page.url()}`, async () => new URL(list.page.url()).searchParams.get("q") === "uphill");
+  if ((await list.page.evaluate(() => history.length)) !== listSteps) fail("searching added a step to history");
+  await listPanel.getByText("2 active filters").waitFor({ timeout: 5_000 });
+  await list.page.getByText("Uphill branch").waitFor({ timeout: 5_000 });
+  await check(list.page, list.errors, "an extension's list page (en, light, 1440)", { strict: true });
+  await shoot(list.page, "list-1440-en-light");
+  await list.page.reload();
+  await listHeading(list);
+  await list.page.getByText("Uphill branch").waitFor({ timeout: 15_000 });
+  if ((await listPanel.getByRole("searchbox", { name: "Search" }).inputValue()) !== "uphill") fail("the search isn't kept after a reload");
+  if (!(await listPanel.getByRole("radio", { name: /Closed today/ }).isChecked())) fail("the filter isn't kept after a reload");
+  await list.page.goBack();
+  await list.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  if (list.page.url() !== listFrom) fail(`Back went to ${list.page.url()}, not ${listFrom}`);
+  await list.page.goForward();
+  await listHeading(list);
+  await list.page.getByText("Uphill branch").waitFor({ timeout: 15_000 });
+  if ((await listPanel.getByRole("searchbox", { name: "Search" }).inputValue()) !== "uphill") fail("going back to the list lost its search");
+  await list.context.close();
+  ok("an extension's list page filters and searches in the panel, keeps them in the address across a reload, and Back leaves in one step");
+
+  const mid = await open({ storageState, viewport: { width: 1024, height: 900 } });
+  await serveList(mid);
+  await mid.page.goto(`${host}/admin/opening-hours?show=open&q=central`);
+  await listHeading(mid);
+  await mid.page.getByTestId("list-filters").click();
+  await mid.page.getByTestId("list-panel").getByRole("searchbox", { name: "Search" }).waitFor({ timeout: 15_000 });
+  await check(mid.page, mid.errors, "an extension's list page with the panel open (en, light, 1024)", { strict: true });
+  await shoot(mid.page, "list-1024-panel-en-light");
+  await mid.context.close();
+
+  const phoneList = await open({ storageState, device: "phone" });
+  await serveList(phoneList);
+  await phoneList.page.goto(`${host}/admin/opening-hours?show=open&q=central`);
+  await listHeading(phoneList);
+  await phoneList.page.getByTestId("list-filters").waitFor({ timeout: 15_000 });
+  await phoneList.page.getByText("Central library").waitFor({ timeout: 15_000 });
+  await check(phoneList.page, phoneList.errors, "an extension's list page (en, light, 390)", { strict: true });
+  await shoot(phoneList.page, "list-390-en-light");
+  await phoneList.context.close();
+
+  const norwegian = await open({ storageState, lang: "nb", theme: "dark" });
+  await serveList(norwegian);
+  await norwegian.page.goto(`${host}/admin/opening-hours?show=open`);
+  await listHeading(norwegian, "Åpningstider");
+  await norwegian.page.getByTestId("list-panel").getByRole("heading", { level: 2, name: "Åpningstider" }).waitFor({ timeout: 15_000 });
+  await check(norwegian.page, norwegian.errors, "an extension's list page (nb, dark, 1440)", { strict: true });
+  await shoot(norwegian.page, "list-1440-nb-dark");
+  await norwegian.context.close();
+  ok("an extension's list page looks right at 1440, at 1024 with the panel open, at 390, and in Norwegian in dark mode");
+
+  // 14. A section opens the admin's New entry and New redirect dialogs. A redirect's counted address is written encoded
+  // as its from. A New entry shows the spinner on Create while it creates, keeps the focus on Create through the core's
+  // refusal, and closes with Escape. A New redirect sends one create for a second press and Enter, keeps the focus on
+  // its submit button through a refusal, and closes with Escape. Enter in a New entry title whose read fails puts the
+  // focus back on Open, and Escape closes that too.
+  const createScript = `
+import { createElement as h } from "react";
+import { defineExtension, DocumentPage, useNewEntry, useNewRedirect } from "@aronia-cms/admin-extensions";
+const suggestion = { id: ${JSON.stringify(entry)}, type: "landingPage", title: "The workshop", note: "Closest page preselected." };
+const missing = { id: "0195f3b0-0000-7000-8000-00000000dead", type: "landingPage", title: "Missing page" };
+function CreateDialogs() {
+  const newRedirect = useNewRedirect();
+  const newEntry = useNewEntry(["article"]);
+  const newPage = useNewEntry(["landingPage"]);
+  return h(DocumentPage, { title: "Missing pages" },
+    h("p", null, "Addresses people asked for that lead nowhere."),
+    newRedirect === null ? null : h("button", {
+      type: "button",
+      "data-testid": "open-redirect",
+      onClick: () => void newRedirect({ path: "/a?b%", locale: "en", suggestion }),
+    }, "Create redirect"),
+    newRedirect === null ? null : h("button", {
+      type: "button",
+      "data-testid": "open-refused-redirect",
+      onClick: () => void newRedirect({ path: "/refused", locale: "en", suggestion: missing }),
+    }, "Create refused redirect"),
+    newEntry === null ? null : h("button", {
+      type: "button",
+      "data-testid": "open-refused-entry",
+      onClick: () => void newEntry({ heading: "New article", title: "A story\\u0000without a date", locale: "en" }),
+    }, "Create article"),
+    newPage === null ? null : h("button", {
+      type: "button",
+      "data-testid": "open-failed-read-page",
+      onClick: () => void newPage({ heading: "New page", title: "Focus check page", locale: "en" }),
+    }, "Create page with failed read"),
+  );
+}
+export default defineExtension({ section: { component: CreateDialogs } });
+`;
+  const creating = await open({ storageState });
+  await creating.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: createScript }));
+  await creating.page.goto(`${host}/admin/opening-hours`);
+  await creating.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Missing pages" }).waitFor({ timeout: 15_000 });
+  await creating.page.getByTestId("open-redirect").click();
+  const redirectDialog = creating.page.getByTestId("redirect-dialog");
+  await redirectDialog.waitFor({ timeout: 15_000 }).catch(async () => fail(`the New redirect dialog didn't open: ${await creating.page.locator("main").innerText().catch(() => "")}`));
+  if ((await redirectDialog.getByTestId("redirect-from").textContent()) !== "/a?b%") fail(`the dialog shows ${await redirectDialog.getByTestId("redirect-from").textContent()} as from`);
+  if (!((await redirectDialog.getByTestId("redirect-to").textContent()) ?? "").includes("The workshop")) fail(`the suggested page isn't shown: ${await redirectDialog.innerText()}`);
+  await check(creating.page, creating.errors, "a new redirect from an extension's section (en, light, desktop)", { strict: true });
+  await shoot(creating.page, "create-redirect-en-light-desktop");
+  await redirectDialog.getByRole("button", { name: "Create redirect" }).click();
+  await until("the New redirect dialog didn't open the made redirect", async () => /\/admin\/entries\/[^/?]+/.test(creating.page.url()), 80);
+  const redirectId = new URL(creating.page.url()).pathname.split("/").pop();
+  const madeRedirect = await asDev("GET", `entries/${redirectId}`);
+  if (madeRedirect?.fields?.from !== "/a%3Fb%") fail(`the redirect's from is ${JSON.stringify(madeRedirect?.fields?.from)}, not /a%3Fb%`);
+  await creating.page.goto(`${host}/admin/opening-hours`);
+  await creating.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Missing pages" }).waitFor({ timeout: 15_000 });
+  const posts = { article: 0, redirect: 0, landingPage: 0 };
+  const heldPosts = [];
+  const releasePosts = () => {
+    for (const release of heldPosts.splice(0)) release();
+  };
+  await creating.page.route(
+    (url) => url.pathname === "/api/authoring/v1/entries",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = JSON.parse(route.request().postData() ?? "{}");
+      if (Object.hasOwn(posts, body.type)) posts[body.type]++;
+      await new Promise((resolve) => heldPosts.push(resolve));
+      await route.continue();
+    },
+  );
+  const entryDialog = creating.page.getByTestId("new-entry-dialog");
+  const submitFocusOf = (dialog) =>
+    creating.page.evaluate((id) => {
+      const found = document.querySelector(`[data-testid="${id}"]`);
+      const submit = found?.querySelector('button[type="submit"]');
+      return {
+        isSubmit: submit !== null && document.activeElement === submit,
+        text: document.activeElement?.textContent?.replace(/\s+/g, " ").trim() ?? null,
+        tag: document.activeElement?.tagName ?? null,
+      };
+    }, dialog);
+  // A new article whose title holds a NUL, which the core refuses: its spinner shows, Create keeps the focus, and Escape closes.
+  await creating.page.getByTestId("open-refused-entry").click();
+  await entryDialog.waitFor({ timeout: 15_000 });
+  const entrySubmit = entryDialog.getByRole("button", { name: "Create", exact: true });
+  await entrySubmit.waitFor({ timeout: 15_000 });
+  await entrySubmit.click();
+  await until("the New entry dialog didn't show it is creating", async () => posts.article === 1 && (await entrySubmit.locator(".spinner").count()) > 0, 20);
+  const entryPending = await entrySubmit.evaluate((el) => ({ disabled: el.disabled, focused: document.activeElement === el }));
+  if (entryPending.disabled) fail("the New entry dialog disabled Create while creating");
+  if (!entryPending.focused) fail(`the New entry dialog lost the focus from Create while creating: ${JSON.stringify(entryPending)}`);
+  await shoot(creating.page, "create-pending-en-light");
+  releasePosts();
+  await entryDialog.getByRole("alert").waitFor({ timeout: 15_000 }).catch(async () => fail(`the refused entry showed no error: ${await entryDialog.innerText().catch(() => "")}`));
+  if ((await entryDialog.getByRole("alert").innerText()).trim().length === 0) fail("the refused entry showed an empty error");
+  if (posts.article !== 1) fail(`the refused entry sent ${posts.article} creates, not one`);
+  const entryFocus = await submitFocusOf("new-entry-dialog");
+  if (!entryFocus.isSubmit) fail(`after a refused entry the focus is not on its Create button: ${JSON.stringify(entryFocus)}`);
+  await creating.page.keyboard.press("Escape");
+  await entryDialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => fail("Escape didn't close the New entry dialog after a refusal"));
+  // A redirect the core refuses (its target doesn't exist): a second press and Enter while it creates send no second create,
+  // the dialog stays, the focus stays on its submit button, and Escape closes it.
+  await creating.page.getByTestId("open-refused-redirect").click();
+  await redirectDialog.waitFor({ timeout: 15_000 });
+  const refusedSubmit = redirectDialog.getByRole("button", { name: "Create redirect" });
+  await refusedSubmit.click();
+  await until("the redirect dialog wasn't busy while creating", () => redirectDialog.getByRole("button", { name: "Cancel" }).isDisabled(), 20);
+  await until("the redirect submit didn't show it is creating", async () => posts.redirect === 1 && (await refusedSubmit.locator(".spinner").count()) > 0, 20);
+  const redirectPending = await refusedSubmit.evaluate((el) => ({ disabled: el.disabled, focused: document.activeElement === el }));
+  if (redirectPending.disabled) fail("the New redirect dialog disabled its submit button while creating");
+  if (!redirectPending.focused) fail(`the New redirect dialog lost the focus from its submit button while creating: ${JSON.stringify(redirectPending)}`);
+  // The pending button is aria-disabled, so the second press is a forced mouse click: it still dispatches the click.
+  await refusedSubmit.click({ force: true });
+  await creating.page.keyboard.press("Enter");
+  await creating.page.waitForTimeout(300);
+  if (posts.redirect !== 1) fail(`a second press while creating sent ${posts.redirect} creates, not one`);
+  releasePosts();
+  await redirectDialog.getByRole("alert").waitFor({ timeout: 15_000 }).catch(async () => fail(`the refused redirect showed no error: ${await redirectDialog.innerText().catch(() => "")}`));
+  if (posts.redirect !== 1) fail(`a second press while creating sent ${posts.redirect} creates, not one`);
+  const redirectFocus = await submitFocusOf("redirect-dialog");
+  if (!redirectFocus.isSubmit) fail(`after a refused redirect the focus is not on its submit button: ${JSON.stringify(redirectFocus)}`);
+  await creating.page.keyboard.press("Escape");
+  await redirectDialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => fail("Escape didn't close the redirect dialog after a refusal"));
+  // Enter in the New page's title, then a failed read: the fieldset disables, the focus is lost, and Create (now Open)
+  // gets it back, so Escape closes the dialog.
+  let failedReads = 0;
+  await creating.page.route(
+    (url) => /^\/api\/authoring\/v1\/entries\/[^/]+$/.test(url.pathname),
+    async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      failedReads++;
+      await route.fulfill({
+        status: 500,
+        contentType: "application/problem+json",
+        body: JSON.stringify({ type: "about:blank", title: "Internal", status: 500, code: "internal", reason: "internal", detail: "The entry couldn't be read.", hint: "Try again." }),
+      });
+    },
+  );
+  await creating.page.getByTestId("open-failed-read-page").click();
+  await entryDialog.waitFor({ timeout: 15_000 });
+  const pageSubmit = entryDialog.getByRole("button", { name: "Create", exact: true });
+  await until("the New page dialog never became ready to create", () => pageSubmit.isEnabled(), 40);
+  const titleInput = entryDialog.getByRole("textbox", { name: "Heading" });
+  await titleInput.focus();
+  await titleInput.press("Enter");
+  await until("the New page create was never sent", () => posts.landingPage === 1, 20);
+  releasePosts();
+  await entryDialog.getByText("The entry couldn't be read.").waitFor({ timeout: 15_000 }).catch(async () => fail(`the page with a failed read showed no error: ${await entryDialog.innerText().catch(() => "")}`));
+  if (failedReads !== 1) fail(`the page with a failed read sent ${failedReads} reads, not one`);
+  const readFocus = await submitFocusOf("new-entry-dialog");
+  if (!readFocus.isSubmit || readFocus.text !== "Open") fail(`after a failed read the focus is not on Open: ${JSON.stringify(readFocus)}`);
+  await creating.page.keyboard.press("Escape");
+  await entryDialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => fail("Escape didn't close the New entry dialog after a failed read"));
+  await creating.context.close();
+  ok("an extension's section made a redirect through the admin's dialog, with the counted address written encoded as from; a refused entry shows the spinner and keeps the focus on Create until Escape; a refused redirect sends one create for a second press and Enter and keeps the focus on its submit button until Escape; and a failed read after Enter returns the focus to Open");
 
   return written;
 }

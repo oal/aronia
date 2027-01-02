@@ -148,6 +148,65 @@ export function OpeningHoursSection({ path, search }: SectionProps) {
 - **`DocumentPage`** takes the page's `title`, which is its heading and its last step in the bar, `trail` for the steps before it, `description` a line under the heading, `badge` its state beside the name, `tools` the quieter buttons beside the heading, and `mainAction` the one main action, in the bar. The section's own title is the first step of the trail, linked to the section's first page; on the first page it is not repeated. A trail step has a `label` and an optional `path` and `search`: without a `path` it is only words.
 - **`DocumentPart`**: a part of the document in a card, with `title`, `description`, `badge`, `tools` and children. Set `bare` when what it holds has a card of its own, such as a table. Give it an `id` only when something points at its heading.
 - **`EmptyDocument`**: why there is nothing, with an `icon`, a `title` and optional children. It draws a card, or uses the card of the `DocumentPart` it is in. Its children are drawn in a `div`, so they can be blocks.
+- **`ListPage`**: a `DocumentPage` with its filters in the admin's panel, only in a section and one at a time. It takes the `DocumentPage` props and `filters`, and says how many filters are set in the panel, on the page's button and in the way back to the filters. It draws `filters.search` first, then `filters.children`, and the list's rows as its children.
+- **`FilterChoice`**: a list's main filter, with every choice in sight and an optional `count` for each: `label`, `value`, `options` and `onChange`.
+- **`NothingMatches`**: in the place of an empty list, with `icon` and `title`. With no filters set it draws `EmptyDocument`; with filters set it has **Clear filters**. It may be used only inside a `ListPage`.
+
+`filters` has `active` (how many filters are set, not counting the search or the sort; the admin adds one for a search with text), `onClear` (clears the search and every filter in one change of address), `count` (how many rows show and whether there are more, or null while it is read), `search` (the list's own search: its `label`, `value`, `onChange` and optional `testId`; `onChange` gets trimmed text once typing pauses, or at Enter) and `children` (the other filters and the sort last). Leave `search` out and the page's button says **Filters**, not **Search and filter**.
+
+The extension writes the address itself, with `replace: true`, so Back leaves the list in one step and coming back keeps its filters. A search for personal data, such as names or email addresses, goes in state, never in the address, since addresses end up in browser history and logs. Filters go in `search`, not in `path`, because a new path is a new page: the focus moves to its heading and the panel closes over the page.
+
+```tsx
+import { FilterChoice, ListPage, NothingMatches, useSectionNavigate, type SectionProps } from "@aronia-cms/admin-extensions";
+
+const branches = [
+  { id: "central", label: "Central", open: true },
+  { id: "north", label: "North", open: false },
+] as const;
+
+export function BranchesSection({ path, search }: SectionProps) {
+  const go = useSectionNavigate();
+  const shown = search["show"];
+  const show: "all" | "open" | "closed" = shown === "open" || shown === "closed" ? shown : "all";
+  const q = search["q"] ?? "";
+  const rows = branches.filter((branch) => (show === "all" || (show === "open") === branch.open) && branch.label.toLowerCase().includes(q.toLowerCase()));
+  const write = (nextQ: string, nextShow: "all" | "open" | "closed") =>
+    go(path, { ...(nextQ ? { q: nextQ } : {}), ...(nextShow === "all" ? {} : { show: nextShow }) }, { replace: true });
+  return (
+    <ListPage
+      title="Branches"
+      filters={{
+        active: show === "all" ? 0 : 1,
+        onClear: () => write("", "all"),
+        count: { shown: rows.length },
+        search: { label: "Search", value: q, onChange: (next) => write(next, show) },
+        children: (
+          <FilterChoice
+            label="Show"
+            value={show}
+            onChange={(next) => write(q, next)}
+            options={[
+              { id: "all", label: "All" },
+              { id: "open", label: "Open today", count: branches.filter((branch) => branch.open).length },
+              { id: "closed", label: "Closed today", count: branches.filter((branch) => !branch.open).length },
+            ]}
+          />
+        ),
+      }}
+    >
+      {rows.length === 0 ? (
+        <NothingMatches icon="search" title="No branches match" />
+      ) : (
+        <ul>
+          {rows.map((branch) => (
+            <li key={branch.id}>{branch.label}</li>
+          ))}
+        </ul>
+      )}
+    </ListPage>
+  );
+}
+```
 
 A page drawn outside a section, as in a story or a test, needs `SectionNameContext` from the admin's runtime around it; extensions always run inside one.
 
@@ -376,9 +435,41 @@ export function SubmissionCount({ count }: { count: number }) {
 
 The form is chosen by `Intl.PluralRules` in the language of the catalog the text came from, from the number given as `count`. A missing language text falls back to English, and then English's plural rules choose its form. A plural message requires `count: number` in the type.
 
+## Creating entries and redirects
+
+A section can open the admin's own dialogs for a new entry and a new redirect with values filled in. The admin decides whether the person may create, picks the layer, writes a path that was counted decoded as a redirect's `from`, and opens what was made in its editor.
+
+```tsx
+import { Button, useMessages, useNewEntry, useNewRedirect } from "@aronia-cms/admin-extensions";
+
+const messages = {
+  en: { createPage: "Create page", newPage: "New page for {term}", createRedirect: "Create redirect" },
+} as const;
+
+export function MissingPageActions({ term, path }: { term: string; path: string }) {
+  const t = useMessages(messages);
+  const newPage = useNewEntry("pages");
+  const newRedirect = useNewRedirect();
+  return (
+    <>
+      {newPage ? <Button onPress={() => void newPage({ heading: t("newPage", { term }), title: term })}>{t("createPage")}</Button> : null}
+      {newRedirect ? <Button onPress={() => void newRedirect({ path })}>{t("createRedirect")}</Button> : null}
+    </>
+  );
+}
+```
+
+- `useNewEntry(types)` returns a function that opens the admin's New entry dialog, or `null` where the person can't create or it isn't known yet. `types` is `"pages"` (every type with a page) or a list of type keys. Components, assets, singletons, redirect types, unknown keys and types the person can't make are left out; an unknown key is named in the console. It is null under All sites. Only in a section.
+- `useNewRedirect()` is the same for a redirect, and is null too where the model has no redirect type. The redirect dialog, which brings the entry picker and every field editor, loads lazily and is warmed as soon as this hook gives a function.
+- The dialog's heading and the suggestion's note are the extension's own, in the admin's language (`heading`, `note`); the other texts are the admin's.
+- The promise resolves as the dialog closes to a `MadeEntry` (`id`, `type`, `locale`, `changeset`), or `null`. The admin opens what was made in its editor, in its layer and language, so don't navigate yourself. `changeset` is `null` for the shared draft. A second call while a dialog is open resolves to `null` and writes a `console.error`.
+- `NewEntryValues` has `heading`, optional `title` and optional `locale` (the site's default when left out or not one of the site's). `NewRedirectValues` has `path` (decoded, from its first `/`; one without it rejects with a `TypeError`), optional `locale` and optional `suggestion` (`{ id, type, title, note? }`; dropped with a `console.error` when its type has no page on the site).
+- The person can't close a dialog while it is creating. A change of the section's path, a failure or leaving the section closes it, and the promise then waits for a running create to end. Once a create fails, Cancel, Escape and a press outside work again.
+- The core judges the rest: its refusal shows in the dialog with the input kept.
+
 ## Types
 
-The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
+The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `ListFilters`, `ListPageProps`, `FilterChoiceProps`, `NothingMatchesProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `SiteOption`, `ChosenSite`, `WorkingIn`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, `MadeEntry`, `NewEntryValues`, `NewRedirectValues`, `OpenNewEntry`, `OpenNewRedirect`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
 
 ## Styling
 

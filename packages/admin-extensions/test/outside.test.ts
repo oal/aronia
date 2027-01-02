@@ -12,9 +12,12 @@ import {
   EmptyDocument,
   EntryLink,
   FieldProblems,
+  FilterChoice,
   Icon,
+  ListPage,
   Loading,
   NotFound,
+  NothingMatches,
   Notice,
   ProblemNotice,
   SectionLink,
@@ -40,6 +43,8 @@ import {
   useLeaveQuestion,
   useMe,
   useMessages,
+  useNewEntry,
+  useNewRedirect,
   useRefreshAdmin,
   useSectionNavigate,
   useWorkingIn,
@@ -69,8 +74,11 @@ describe("the public package outside the admin", () => {
     expect(() => Loading({ label: "Loading" })).toThrow(outside);
     expect(() => ProblemNotice({ error: new Error("x") })).toThrow(outside);
     expect(() => DocumentPage({ title: "Forms" })).toThrow(outside);
+    expect(() => ListPage({ title: "Branches", filters: { active: 0, onClear: () => undefined } })).toThrow(outside);
+    expect(() => FilterChoice({ label: "Show", value: "all", options: [{ id: "all", label: "All" }], onChange: () => undefined })).toThrow(outside);
     expect(() => DocumentPart({ id: "a", title: "A", children: null })).toThrow(outside);
     expect(() => EmptyDocument({ icon: "inbox", title: "Nothing" })).toThrow(outside);
+    expect(() => NothingMatches({ icon: "search", title: "Nothing matches" })).toThrow(outside);
     expect(() => SectionTabs({ label: "Tabs", tabs: [] })).toThrow(outside);
     expect(() => Dialog({ title: "Title", onClose: () => undefined })).toThrow(outside);
     expect(() => Drawer({ labelledBy: "title", onClose: () => undefined })).toThrow(outside);
@@ -85,6 +93,9 @@ describe("the public package outside the admin", () => {
     expect(() => useChangeCount()).toThrow(outside);
     expect(() => useRefreshAdmin()).toThrow(outside);
     expect(() => EntryLink({ id: "e-1", children: "E" })).toThrow(outside);
+    expect(() => useNewEntry("pages")).toThrow(outside);
+    expect(() => useNewEntry(["article"])).toThrow(outside);
+    expect(() => useNewRedirect()).toThrow(outside);
     expect(() => useLeaveQuestion(true, { title: "Leave?", text: "Unsaved", stay: "Stay", leave: "Leave" })).toThrow(outside);
     expect(() => useMe()).toThrow(outside);
     expect(() => useActorName()).toThrow(outside);
@@ -104,6 +115,11 @@ describe("the public package outside the admin", () => {
     expect(() => Button({})).toThrow(/^Button:/);
     expect(() => useMessages({ en: {} })).toThrow(/^useMessages:/);
     expect(() => Dialog({ title: "Title", onClose: () => undefined })).toThrow(/^Dialog:/);
+    expect(() => ListPage({ title: "Branches", filters: { active: 0, onClear: () => undefined } })).toThrow(/^ListPage:/);
+    expect(() => FilterChoice({ label: "Show", value: "all", options: [{ id: "all", label: "All" }], onChange: () => undefined })).toThrow(/^FilterChoice:/);
+    expect(() => NothingMatches({ icon: "search", title: "Nothing matches" })).toThrow(/^NothingMatches:/);
     expect(() => useFormats()).toThrow(/^useFormats:/);
+    expect(() => useNewEntry("pages")).toThrow(/^useNewEntry:/);
+    expect(() => useNewRedirect()).toThrow(/^useNewRedirect:/);
   });
 });

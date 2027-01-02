@@ -1,10 +1,10 @@
 // One finding (docs/spec/10-platform.md#statistics) in words: what was counted, what it is, why it matters. Terms and
 // addresses were typed by strangers, so they are only ever shown as text.
-import { useSite } from "../../app.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { MessageKey } from "../../i18n/types.js";
 import type { Finding } from "../../model/statistics.js";
 import type { ReactNode } from "react";
+import { useOtherLanguage } from "../content/ContentLayout.js";
 
 const UNITS = { searches: "stats.unit.searches", requests: "stats.unit.requests", views: "stats.unit.views", fetches: "stats.unit.fetches" } as const satisfies { [unit: string]: MessageKey };
 
@@ -98,9 +98,3 @@ export function FindingLine({ finding, site, where }: { finding: Finding; site: 
   );
 }
 
-/** A locale's name where it isn't the site's own, so what isn't in the usual language says so and the rest stays short. */
-export function useOtherLanguage(site: string | null): (locale: string | null) => string | null {
-  const { languageName } = useI18n();
-  const usual = useSite().sites.find((s) => s.id === site)?.defaultLocale;
-  return (locale) => (locale === null || usual === undefined || locale === usual ? null : languageName(locale));
-}
